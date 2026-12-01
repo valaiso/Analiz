@@ -91,14 +91,14 @@ select cron.schedule('gh-analiz-bildirim-bekci', '40 18 * * 1-5',
   $$select ops.github_dispatch('Analiz', 'daily-push.yml', '{"mod": "bekci"}')$$);
 
 -- ------------------------------------------- TEFAS Quant: aylık rapor bildirimi (Analiz deposu)
--- Ayın 1'i ve son günü (28-31 arası çalışır; betik yarının 1'i olup olmadığına bakar).
-select cron.schedule('gh-tq-bildirim-sabah-0405', '5 1 1,28-31 * *',
+-- Ayın 2'si (hatırlatma) ve 3'ü (rapor günü).
+select cron.schedule('gh-tq-bildirim-sabah-0405', '5 1 2,3 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-sabah"}')$$);
-select cron.schedule('gh-tq-bildirim-sabah-0920', '20 6 1,28-31 * *',
+select cron.schedule('gh-tq-bildirim-sabah-0920', '20 6 2,3 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-sabah"}')$$);
-select cron.schedule('gh-tq-bildirim-aksam-1305', '5 10 1,28-31 * *',
+select cron.schedule('gh-tq-bildirim-aksam-1305', '5 10 2,3 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-aksam"}')$$);
-select cron.schedule('gh-tq-bildirim-aksam-1825', '25 15 1,28-31 * *',
+select cron.schedule('gh-tq-bildirim-aksam-1825', '25 15 2,3 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-aksam"}')$$);
 
 -- ----------------------------------------------------- TEFAS Quant: günlük derecelendirme
@@ -109,10 +109,22 @@ select cron.schedule('gh-tq-veri-2105', '5 18 * * 1-5',
   $$select ops.github_dispatch('tefas-quant', 'update.yml', '{"yoklama": "true"}')$$);
 
 -- ------------------------------------------------------ TEFAS Quant: aylık rapor e-postası
--- Ayın 1'i 13:05 TR hazırlık (17:15'e kadar bekler) ve 18:40 TR yedek; ay içinde bir kez gönderir.
-select cron.schedule('gh-tq-eposta-1305', '5 10 1 * *',
+-- TÜİK biten ayın TÜFE'sini ayın 3'ünde 10:00 TR'de açıklar. O sabah iki site TÜFE ile yeniden derlenir:
+-- Analiz 10:35 ve 12:35 TR (doğrulama turu, her durumda derler), TEFAS Quant 11:05 ve 13:05 TR (yoklama: yeni fiyat
+-- varsa derler; iş günü sabahı her zaman vardır). Hafta sonuna denk gelirse 4'ü ve 5'i de denenir.
+select cron.schedule('gh-tufe-analiz-1035', '35 7 3-5 * *',
+  $$select ops.github_dispatch('Analiz', 'update-data.yml', '{"dogrulama": "true"}')$$);
+select cron.schedule('gh-tufe-analiz-1235', '35 9 3-5 * *',
+  $$select ops.github_dispatch('Analiz', 'update-data.yml', '{"dogrulama": "true"}')$$);
+select cron.schedule('gh-tufe-tq-1105', '5 8 3-5 * *',
+  $$select ops.github_dispatch('tefas-quant', 'update.yml', '{"yoklama": "true"}')$$);
+select cron.schedule('gh-tufe-tq-1305', '5 10 3-5 * *',
+  $$select ops.github_dispatch('tefas-quant', 'update.yml', '{"yoklama": "true"}')$$);
+-- E-posta: ayın 3'ü 13:05 TR hazırlık (17:15'e kadar bekler) ve 18:40 TR yedek. TÜFE iki sitede de yayında değilse
+-- o gün göndermez; 4'ünde yeniden bakar, 5'inde beklemeden gönderir. Ay içinde bir kez gönderir.
+select cron.schedule('gh-tq-eposta-1305', '5 10 3-5 * *',
   $$select ops.github_dispatch('tefas-quant', 'monthly-report.yml', '{"otomatik": "true"}')$$);
-select cron.schedule('gh-tq-eposta-1840', '40 15 1 * *',
+select cron.schedule('gh-tq-eposta-1840', '40 15 3-5 * *',
   $$select ops.github_dispatch('tefas-quant', 'monthly-report.yml', '{"otomatik": "true"}')$$);
 
 -- pg_cron'un kendi çalışma kayıtları büyümesin: 7 günden eskiler her gece silinir.

@@ -2,9 +2,11 @@
 
     python scripts/tq_report_push.py --slot sabah|aksam [--force rapor|hatirlatma]
 
-Ayın 1'i 09:00   "Bugün raporlarınız gönderilecek"
-Ayın 1'i 18:00   "Raporlarınız gönderildi" (TEFAS Quant'ın e-posta işi başarısızsa sorun bildirilir)
-Ayın son günü 09:00 ve 18:00   "Yarın raporlarınız gönderilecek" hatırlatması
+Raporlar ayın 3'ünde gider: TÜİK biten ayın TÜFE'sini o gün 10:00'da açıklar, raporda biten ayın enflasyonu yer alır.
+Ayın 3'ü 09:00   "Bugün raporlarınız gönderilecek"
+Ayın 3'ü 18:00   "Raporlarınız gönderildi" (e-posta işi başarısızsa sorun; TÜFE henüz yayında olmadığı için
+                 e-posta ertelendiyse "yarın gönderilecek" bildirilir)
+Ayın 2'si 09:00 ve 18:00   "Yarın raporlarınız gönderilecek" hatırlatması
 Başka günlerde bir şey göndermez. İş saatler önce başlar ve hedef saate (İstanbul) kadar bekler;
 hedef saat geçtiyse (yedek çalışma) hemen gönderir. Gönderilince tq-push-sent.flag yazılır,
 iş akışı bunu önbelleğe kaydeder ve aynı gün/aynı saat için tekrar göndermez.
@@ -28,6 +30,7 @@ from pywebpush import WebPushException, webpush
 
 TR = dt.timezone(dt.timedelta(hours=3))  # Türkiye, yaz saati yok
 TARGET_HOUR = {"sabah": 9, "aksam": 18}
+REPORT_DAY = 3  # TEFAS Quant monthly-report.yml ile aynı
 VAPID_SUBJECT = "mailto:valaiso@users.noreply.github.com"
 APP = "tefas-quant"
 MAIL_RUNS = "https://api.github.com/repos/valaiso/tefas-quant/actions/workflows/monthly-report.yml/runs?per_page=5"
@@ -41,29 +44,38 @@ def wait_until(target: dt.datetime, max_wait_s: int = 6 * 60 * 60) -> None:
         time.sleep(wait)
 
 
-def mail_ok(today: dt.date) -> bool | None:
-    """TEFAS Quant'ın bugünkü aylık e-posta işinin sonucu; okunamazsa ya da bitmediyse None."""
+def mail_ok(today: dt.date) -> bool | str | None:
+    """TEFAS Quant'ın bugünkü aylık e-posta işinin sonucu: True gönderildi, False hata, "ertelendi" (biten ayın TÜFE'si
+    henüz yayında değil, ertesi gün gidecek), None okunamadı ya da bitmedi. İşin adımlarına bakılır: bir çalışma
+    başarılı bitse de e-posta adımı TÜFE beklendiği için atlanmış olabilir."""
+    headers = {"Accept": "application/vnd.github+json"}
     try:
-        runs = requests.get(MAIL_RUNS, timeout=20, headers={"Accept": "application/vnd.github+json"}).json().get("workflow_runs", [])
-    except (requests.RequestException, ValueError) as e:
+        runs = requests.get(MAIL_RUNS, timeout=20, headers=headers).json().get("workflow_runs", [])
+        today_runs = [r for r in runs if r.get("status") == "completed"
+                      and dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(TR).date() == today]
+        steps = []
+        for r in today_runs:
+            for job in requests.get(r["jobs_url"], timeout=20, headers=headers).json().get("jobs", []):
+                steps += [(st.get("name"), st.get("conclusion")) for st in job.get("steps", [])]
+    except (requests.RequestException, ValueError, KeyError) as e:
         print(f"e-posta işi okunamadı: {e}")
         return None
-    today_runs = [r for r in runs if r.get("status") == "completed"
-                  and dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(TR).date() == today]
-    if any(r.get("conclusion") == "success" for r in today_runs):
+    if ("E-postayı gönder", "success") in steps or ("Zaten gönderildi", "success") in steps:
         return True
+    if ("TÜFE hazır mı?", "success") in steps and not any(c == "failure" for _, c in steps):
+        return "ertelendi"
     if today_runs:
         return False
     return None
 
 
 def message(kind: str, slot: str, today: dt.date) -> dict:
+    month = MONTHS[(today.month - 2) % 12]  # biten ay
     if kind == "hatirlatma":
         nxt = today + dt.timedelta(days=1)
         return {"title": "Hatırlatma: Raporlarınız yarın gönderilecek",
-                "body": f"{MONTHS[today.month - 1]} ayına ait Portföy ve Model Performans raporlarınız yarın "
+                "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız yarın "
                         f"({nxt.day} {MONTHS[nxt.month - 1]}) saat 18:00'e kadar e-posta adresinize gönderilecektir."}
-    month = MONTHS[(today.month - 2) % 12]
     if slot == "sabah":
         return {"title": "Bugün raporlarınız gönderilecek",
                 "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız bugün saat 18:00'e kadar "
@@ -73,6 +85,10 @@ def message(kind: str, slot: str, today: dt.date) -> dict:
         return {"title": "Rapor gönderiminde sorun oluştu",
                 "body": f"{month} ayına ait raporlarınız e-postayla gönderilemedi. Raporları TEFAS Quant'ta "
                         "inceleyebilirsiniz; gönderim kaydı GitHub Actions üzerinde kontrol edilmelidir."}
+    if ok == "ertelendi":
+        return {"title": "Raporlarınız yarın gönderilecek",
+                "body": f"{month} ayı TÜFE'si henüz yayımlanmadığı için raporlarınız ertelendi; TÜFE açıklanınca "
+                        "(en geç ayın 5'inde) e-posta adresinize gönderilecektir."}
     if ok is None:
         return {"title": "Raporlarınız gönderiliyor",
                 "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız hazırlanmaktadır ve kısa süre "
@@ -96,7 +112,7 @@ def main() -> int:
     a = ap.parse_args()
 
     today = dt.datetime.now(TR).date()
-    kind = a.force or ("rapor" if today.day == 1 else "hatirlatma" if (today + dt.timedelta(days=1)).day == 1 else None)
+    kind = a.force or ("rapor" if today.day == REPORT_DAY else "hatirlatma" if today.day == REPORT_DAY - 1 else None)
     if not kind:
         print(f"{today}: bildirim günü değil")
         return 0
