@@ -120,6 +120,40 @@ test('Aylık katkı: tam ayların medyanı; tek seferlik büyük yatırım, krip
   near(assert, G.typicalMonthlyContribution(flows, '2026-11-03', '2027-03-01'), 15_000);
 });
 
+test('Kendi aylık getirilerin: tam aylar, para girişi ayıklanır; başlangıç ayı ve bu ay sayılmaz', () => {
+  const history = {
+    '2026-11-03': 100_000, '2026-11-30': 102_000,       // Kasım: başlangıç ayı
+    '2026-12-10': 155_000, '2026-12-31': 158_100,       // 10 Aralık'ta 50 bin yatırıldı
+    '2027-01-29': 161_262,
+    '2027-02-10': 170_000,                              // içinde bulunulan ay
+  };
+  const flows = [{ date: '2026-12-10', amount: 50_000 }];
+  const months = G.monthlyReturns(history, flows, '2026-11-03', '2027-02-10');
+  assert.deepEqual(months.map((m) => m.month), ['2026-12', '2027-01']);
+  near(assert, months[0].pct, ((155_000 - 50_000) / 102_000 * (158_100 / 155_000) - 1) * 100, 1e-9);  // %5
+  near(assert, months[1].pct, 2, 1e-9);
+  assert.deepEqual(G.monthlyReturns(history, flows, null, '2027-02-10'), []);
+});
+
+test('Kendi yıllık getirin: en az 3 tam ay, son 12 ayın bileşik ortalaması', () => {
+  const months = (list) => list.map((pct, i) => ({ month: `m${i}`, pct }));
+  assert.equal(G.ownAnnualReturn(months([2, 2])), null);
+  near(assert, G.ownAnnualReturn(months([2, 2, 2])).annualPct, (1.02 ** 12 - 1) * 100, 1e-9);
+  const long = G.ownAnnualReturn(months([50, 50, ...Array(12).fill(1)]));   // ilk iki ay pencere dışında
+  near(assert, long.annualPct, (1.01 ** 12 - 1) * 100, 1e-9);
+  assert.equal(long.months, 12);
+});
+
+test('Getiri kaynağı: girilen > kendi getirin (3 ay dolunca) > para piyasası ortalaması', () => {
+  const market = { tufe12m: 29.8, ppf12m: 44.5 };
+  assert.equal(G.resolveGoal({}, market).returnPct, 44.5);
+  assert.equal(G.resolveGoal({}, market).source.return, 'ppf');
+  const own = G.resolveGoal({}, { ...market, own12m: 38.2 });
+  assert.equal(own.returnPct, 38.2);
+  assert.equal(own.source.return, 'own');
+  assert.equal(G.resolveGoal({ returnPct: 30 }, { ...market, own12m: 38.2 }).source.return, 'user');
+});
+
 test('Kullanıcının kartı: katkısız 268 bin ₺, %44,5 getiriyle 1 milyona ~3,6 yılda varır', () => {
   const months = G.projectGoal({ value: 268_436, contribution: 0, returnPct: 44.5, inflationPct: 29.8, target: 1_000_000 }).reachedAt;
   assert.ok(months >= 42 && months <= 44, `ay: ${months}`);

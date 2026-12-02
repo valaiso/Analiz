@@ -114,19 +114,68 @@ export function typicalMonthlyContribution(flows, start, today) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/** Kendi getirine geçmek için gereken en az tam ay. */
+export const MIN_OWN_RETURN_MONTHS = 3;
+/** Kendi getirin bu kadar son tam ayın ortalamasıdır. */
+export const OWN_RETURN_WINDOW = 12;
+
+/**
+ * Kendi aylık getirilerin, Rapor sekmesindeki gibi: her ay, önceki ayın son kayıtlı gününden o
+ * ayın son kayıtlı gününe kadar, para giriş/çıkışlarından arındırılmış (zaman ağırlıklı) getiri.
+ * Yalnızca takip başlangıcından sonraki tam takvim ayları sayılır: başlangıç ayı ve içinde
+ * bulunulan ay sayılmaz.
+ * @param {Record<string, number>} history  günlük toplam değer { 'YYYY-AA-GG': ₺ }
+ * @returns {{ month: string, pct: number }[]}
+ */
+export function monthlyReturns(history, flows, start, today) {
+  if (!start || !today || start > today) return [];
+  const dates = Object.keys(history || {}).filter((date) => history[date] > 0).sort();
+  const nextMonth = (month) => addMonths(`${month}-01`, 1).slice(0, 7);
+  const out = [];
+  for (let month = nextMonth(start.slice(0, 7)); month < today.slice(0, 7); month = nextMonth(month)) {
+    const from = dates.filter((date) => date < `${month}-01`).at(-1);
+    const to = dates.filter((date) => date.startsWith(month)).at(-1);
+    if (!from || !to) continue;
+    const span = dates.filter((date) => date >= from && date <= to);
+    let growth = 1;
+    for (let i = 1; i < span.length; i += 1) {
+      const flow = (flows || []).filter((item) => item.date > span[i - 1] && item.date <= span[i])
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+      growth *= (history[span[i]] - flow) / history[span[i - 1]];
+    }
+    if (Number.isFinite(growth) && growth > 0) out.push({ month, pct: (growth - 1) * 100 });
+  }
+  return out;
+}
+
+/**
+ * Son 12 tam ayın (en az 3) getirisinin bileşik ortalaması, yıllığa çevrilmiş:
+ * (∏(1 + aylık))^(12 / ay sayısı) − 1. Yeterli ay yoksa null.
+ */
+export function ownAnnualReturn(monthly) {
+  const last = (monthly || []).slice(-OWN_RETURN_WINDOW);
+  if (last.length < MIN_OWN_RETURN_MONTHS) return null;
+  const growth = last.reduce((product, item) => product * (1 + item.pct / 100), 1);
+  return { annualPct: (growth ** (12 / last.length) - 1) * 100, months: last.length };
+}
+
 /**
  * Kayıtlı ayarlar + piyasa verisi → hesapta kullanılacak varsayımlar. Boş bırakılan alanlar
  * otomatik dolar: enflasyon son 12 ayın TÜFE'si, getiri son 12 ayın para piyasası fonu (PPF)
  * ortalaması, aylık katkı tam aylarda yatırılan paranın medyanı (veri azsa katkı yok).
  * PPF verisi yoksa getiri enflasyona eşit alınır (reel getiri sıfır).
  * @param {object} saved   settings().goal
- * @param {{ tufe12m?: number|null, ppf12m?: number|null, contributionHint?: number|null }} market
+ * Getiri: en az 3 tam ay biriktiyse son 12 ayın kendi getirin (yıllık), yoksa para piyasası
+ * fonu ortalaması.
+ * @param {{ tufe12m?: number|null, ppf12m?: number|null, own12m?: number|null,
+ *   contributionHint?: number|null }} market
  */
 export function resolveGoal(saved = {}, market = {}) {
   const pick = (value) => (isNum(value) ? value : null);
   const autoInflation = pick(market.tufe12m);
   const inflationPct = pick(saved.inflationPct) ?? autoInflation ?? FALLBACK_INFLATION;
-  const autoReturn = pick(market.ppf12m);
+  const ownReturn = pick(market.own12m);
+  const autoReturn = ownReturn ?? pick(market.ppf12m);
   const returnPct = pick(saved.returnPct) ?? autoReturn ?? inflationPct;
   const autoContribution = isNum(market.contributionHint) ? Math.max(0, market.contributionHint) : 0;
   const target = pick(saved.target) > 0 ? saved.target : GOAL_DEFAULT_TARGET;
@@ -139,7 +188,7 @@ export function resolveGoal(saved = {}, market = {}) {
     returnPct,
     source: {
       inflation: pick(saved.inflationPct) !== null ? 'user' : autoInflation !== null ? 'tufe' : 'fallback',
-      return: pick(saved.returnPct) !== null ? 'user' : autoReturn !== null ? 'ppf' : 'inflation',
+      return: pick(saved.returnPct) !== null ? 'user' : ownReturn !== null ? 'own' : autoReturn !== null ? 'ppf' : 'inflation',
       contribution: pick(saved.contribution) !== null ? 'user' : isNum(market.contributionHint) ? 'flows' : 'none',
     },
   };

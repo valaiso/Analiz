@@ -5,10 +5,10 @@
 import { h, tl, pct, pctSigned, isNum, fmtDate, toast } from '../util.js';
 import { DB } from '../data.js';
 import { lineChart } from '../charts.js';
-import { settings, setSetting, cashflows } from '../store.js';
+import { settings, setSetting, cashflows, valueHistory } from '../store.js';
 import { rangeSelector } from './common.js';
 import {
-  SCENARIO_SPREAD, MAX_MONTHS,
+  SCENARIO_SPREAD, MAX_MONTHS, MIN_OWN_RETURN_MONTHS, OWN_RETURN_WINDOW, monthlyReturns, ownAnnualReturn,
   addMonths, durationText, parseAmount, parsePercent, trailingChange, cpiFactor,
   MIN_CONTRIBUTION_MONTHS, typicalMonthlyContribution, resolveGoal, goalScenarios, projectGoal, todaysMoney,
 } from '../goal.js';
@@ -38,15 +38,27 @@ const SOURCE_TEXT = {
   },
 };
 
-/** Hedef için piyasa verisinden otomatik varsayımlar. */
+/** Hedef için otomatik varsayımlar: piyasa verisi ve kendi aylık getirilerin. */
 function marketInputs(today, start) {
   const calendar = DB.calendar || [];
   const hint = typicalMonthlyContribution(cashflows(), start, today);
+  const ownMonths = monthlyReturns(valueHistory(), cashflows(), start, today);
+  const own = ownAnnualReturn(ownMonths);
   return {
     tufe12m: round1(trailingChange(DB.benchmarks?.TUFE?.values, calendar, today)),
     ppf12m: round1(trailingChange(DB.benchmarks?.PARAPIYASASI?.values, calendar, today)),
+    own12m: own ? round1(own.annualPct) : null,
+    ownMonthCount: Math.min(ownMonths.length, OWN_RETURN_WINDOW),
     contributionHint: isNum(hint) ? Math.round(hint) : null,
   };
+}
+
+/** Getiri varsayımının kaynağı; kendi getirine geçişe kaç tam ay kaldığını da söyler. */
+function returnSourceText(source, market) {
+  if (source === 'own') return `son ${market.ownMonthCount} tam ayın kendi getirin, yıllığa çevrilmiş`;
+  const progress = `kendi getirin ${market.ownMonthCount}/${MIN_OWN_RETURN_MONTHS} tam ay; ${MIN_OWN_RETURN_MONTHS} ay dolunca ona geçer`;
+  if (source === 'ppf') return `son 12 ay para piyasası fonu ortalaması; ${progress}`;
+  return SOURCE_TEXT.return[source];
 }
 
 /** Hedef halkası. SVG, h() HTML ad alanında ürettiği için metinden kurulur (yalnızca sayılar girer). */
@@ -101,7 +113,7 @@ export function goalSection({ value, today, start, notes = [] }) {
     card.replaceChildren(...[
       header(goal, targetNow),
       formOpen ? settingsForm(saved, market) : null,
-      body(goal, targetNow),
+      body(goal, targetNow, market),
     ].filter(Boolean));
     if (formOpen && focusedField) {
       // Yeniden çizimden önce yazılan kutuya geri dön (kart o an sayfaya eklenmiş olur).
@@ -199,8 +211,8 @@ export function goalSection({ value, today, start, notes = [] }) {
     }),
     field('returnPct', 'Beklenen yıllık getiri (%)', {
       percent: true,
-      placeholder: isNum(market.ppf12m) ? `otomatik: ${grouped(market.ppf12m, 1)}` : '',
-      hint: 'Boşsa son 12 ayın para piyasası fonu getirisi',
+      placeholder: isNum(market.own12m ?? market.ppf12m) ? `otomatik: ${grouped(market.own12m ?? market.ppf12m, 1)}` : '',
+      hint: `Boşsa: ${MIN_OWN_RETURN_MONTHS} tam ay dolunca son 12 ayın kendi getirin, o zamana kadar para piyasası fonu ortalaması`,
     }),
     field('inflationPct', 'Beklenen yıllık enflasyon (%)', {
       percent: true,
@@ -217,7 +229,7 @@ export function goalSection({ value, today, start, notes = [] }) {
   };
 
   /* ------------------------------------------------------------------ gövde */
-  const body = (goal, targetNow) => {
+  const body = (goal, targetNow, market) => {
     const wrap = h('div', { class: 'goal-body' });
     if (!isNum(value)) {
       wrap.append(h('p', { class: 'dim', style: 'margin:0' },
@@ -307,7 +319,7 @@ export function goalSection({ value, today, start, notes = [] }) {
     });
 
     wrap.append(h('p', { class: 'goal-foot' },
-      `Varsayımlar: yıllık getiri ${pct(goal.returnPct, 1)} (${SOURCE_TEXT.return[goal.source.return]}), `
+      `Varsayımlar: yıllık getiri ${pct(goal.returnPct, 1)} (${returnSourceText(goal.source.return, market)}), `
       + `enflasyon ${pct(goal.inflationPct, 1)} (${SOURCE_TEXT.inflation[goal.source.inflation]}), `
       + `aylık katkı ${tl(goal.contribution, { compact: true })} (${SOURCE_TEXT.contribution[goal.source.contribution]}`
       + `${withContribution ? '; her ay enflasyon kadar artar' : ''}). `
