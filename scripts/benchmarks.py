@@ -4,6 +4,9 @@ Kaynaklar:
   * Yahoo Finance chart API  -> XU100.IS, USDTRY=X, GC=F  (anahtar gerekmez)
   * TCMB EVDS                -> TUFE (yalnizca EVDS_API_KEY tanimliysa)
 
+Elle TUFE kontrolu: EVDS_API_KEY tanimliyken `python scripts/benchmarks.py`
+son TUFE aylarini ve yayim gunlerini yazar.
+
 Gram altin TL, ons altin (USD) ve USD/TRY'den turetilir:
     gram_altin = ons_usd / 31.1034768 * usdtry
 """
@@ -14,15 +17,19 @@ import gzip
 import json
 import math
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 EVDS3_URL = "https://evds3.tcmb.gov.tr/igmevdsms-dis/series={series}&startDate={start}&endDate={end}&type=json"
-EVDS2_URL = "https://evds2.tcmb.gov.tr/service/evds/series={series}&startDate={start}&endDate={end}&type=json"
-TUFE_OLD_SERIES = "TP.FG.J0"                  # TÜFE 2003=100; legacy series
-TUFE_NEW_SERIES = "TP.TUKFIY2025.GENEL"       # TÜFE 2025=100; current series
+# TÜİK Ocak 2026 verisiyle TÜFE'yi 2025=100 bazına taşıdı ve TP.FG.J0 arşive alındı (son ay
+# Ocak 2026). TCMB 2003=100 genel endeksi TP.GENENDEKS.T1 olarak sürdürüyor: geçmişi TP.FG.J0 ile
+# birebir aynı, zincirleme gerekmez. O alınamazsa eski seri 2025=100 serisiyle zincirlenir.
+TUFE_SERIES = "TP.GENENDEKS.T1"               # TÜFE genel endeks 2003=100; güncel
+TUFE_OLD_SERIES = "TP.FG.J0"                  # TÜFE 2003=100; Ocak 2026'da arşivlendi
+TUFE_NEW_SERIES = "TP.TUKFIY2025.GENEL"       # TÜFE 2025=100; güncel
 TROY_OUNCE_GRAMS = 31.1034768
 
 _UA = (
@@ -133,82 +140,134 @@ def _release_day(reference_month: dt.date) -> dt.date:
     return day
 
 
-def _fetch_tufe_series(series_code: str, start: dt.date, end: dt.date) -> tuple[dict[dt.date, float], list[str]]:
-    """Bir TÜFE seri kodunu EVDS3'ten, eski kod için EVDS2 yedeğiyle alır."""
-    errors: list[str] = []
-    templates = [EVDS3_URL]
-    if series_code == TUFE_OLD_SERIES:
-        templates.append(EVDS2_URL)
-    for template in templates:
-        url = template.format(series=series_code, start=start.strftime("%d-%m-%Y"),
-                              end=end.strftime("%d-%m-%Y"))
-        host = urllib.parse.urlparse(url).netloc
+def _parse_evds_number(raw: object) -> float | None:
+    """EVDS değeri: "4481.04", "4,481.04" (binlik virgül) ya da "4481,04" (ondalık virgül)."""
+    text = str(raw).strip()
+    if "," in text and "." in text:
+        text = text.replace(",", "")
+    else:
+        text = text.replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _parse_tufe_items(data: object, series_code: str) -> dict[dt.date, float]:
+    """EVDS yanıtındaki aylık gözlemler: {ayın ilk günü: değer}."""
+    items = data.get("items", []) if isinstance(data, dict) else []
+    column = series_code.lower().replace(".", "_")
+    values: dict[dt.date, float] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        normalized = {str(k).strip().lower().replace(".", "_"): v for k, v in item.items()}
+        period = _parse_evds_date(normalized.get("tarih"))
+        raw_value = normalized.get(column)
+        if period is None or raw_value in (None, "", "null"):
+            continue
+        value = _parse_evds_number(raw_value)
+        if value is not None:
+            values[period] = value
+    return values
+
+
+def _fetch_tufe_series(series_code: str, start: dt.date, end: dt.date,
+                       attempts: int = 3) -> tuple[dict[dt.date, float], list[str]]:
+    """Bir TÜFE serisini EVDS3'ten alır. Geçici hatada (429, 5xx, zaman aşımı) yeniden dener.
+
+    Dönen hata metinleri API anahtarını içermez; CI kaydına yazılabilir.
+    """
+    url = EVDS3_URL.format(series=series_code, start=start.replace(day=1).strftime("%d-%m-%Y"),
+                           end=end.strftime("%d-%m-%Y"))
+    host = urllib.parse.urlparse(url).netloc
+    problem = "bilinmeyen hata"
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(4 * attempt)
         try:
             data = _get_json(url, headers={"key": os.environ.get("EVDS_API_KEY", "").strip()})
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"{host}/{series_code}: {exc}")
+        except urllib.error.HTTPError as exc:
+            problem = f"HTTP {exc.code}"
+            if exc.code == 429 or exc.code >= 500:
+                continue
+            break
+        except Exception as exc:  # noqa: BLE001  (zaman aşımı, bağlantı, JSON olmayan yanıt)
+            problem = str(exc) or type(exc).__name__
             continue
-        items = data.get("items", []) if isinstance(data, dict) else []
-        values: dict[dt.date, float] = {}
-        column = series_code.lower().replace(".", "_")
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            normalized = {str(k).strip().lower().replace(".", "_"): v
-                          for k, v in item.items()}
-            period = _parse_evds_date(normalized.get("tarih"))
-            raw_value = normalized.get(column)
-            if period is None or raw_value in (None, "", "null"):
-                continue
-            try:
-                value = float(str(raw_value).replace(",", "."))
-            except (ValueError, TypeError):
-                continue
-            if math.isfinite(value) and value > 0:
-                values[period] = value
+        values = _parse_tufe_items(data, series_code)
         if values:
-            return values, errors
-        errors.append(f"{host}/{series_code}: JSON yanıtında seri gözlemi yok")
-    return {}, errors
+            return values, []
+        problem = "JSON yanıtında seri gözlemi yok"
+        break
+    return {}, [f"{host}/{series_code}: {problem}"]
+
+
+def _chain(base: dict[dt.date, float], extra: dict[dt.date, float]) -> tuple[dict[dt.date, float], dt.date | None]:
+    """`base`'i `extra`'nın sonraki aylarıyla uzatır. `extra` son ortak ayda `base`'in düzeyine
+    ölçeklenir, böylece aylık değişimler korunur. Ortak ay yoksa `base` olduğu gibi döner."""
+    common = sorted(set(base) & set(extra))
+    if not common:
+        return dict(base), None
+    anchor = common[-1]
+    factor = base[anchor] / extra[anchor]
+    merged = dict(base)
+    merged.update({month: value * factor for month, value in extra.items() if month > anchor})
+    return merged, anchor
+
+
+def _latest_released_month(today: dt.date) -> dt.date:
+    """`today` itibarıyla açıklanmış olması gereken son TÜFE ayı (ör. 2 Aralık -> Ekim, 3 Aralık -> Kasım)."""
+    month = dt.date(today.year, today.month, 1)
+    while True:
+        month = (month - dt.timedelta(days=1)).replace(day=1)
+        if _release_day(month) <= today:
+            return month
 
 
 def tufe_series(start: dt.date, end: dt.date) -> dict[str, float]:
-    """Aylık TÜFE'yi yayımlandığı tarihten itibaren kullanılabilir kılar."""
+    """Aylık TÜFE'yi (2003=100) yayımlandığı tarihten itibaren kullanılabilir kılar."""
     key = os.environ.get("EVDS_API_KEY", "").strip()
     if not key:
         print("  TUFE atlandi: EVDS_API_KEY bu CMD penceresinde tanimli degil", flush=True)
         return {}
 
     fetch_start = start - dt.timedelta(days=70)
-    old_values, errors = _fetch_tufe_series(TUFE_OLD_SERIES, fetch_start, end)
-    new_values, new_errors = _fetch_tufe_series(TUFE_NEW_SERIES, fetch_start, end)
-    errors.extend(new_errors)
-    if not old_values and not new_values:
-        print("  TUFE cekilemedi: " + " | ".join(errors), flush=True)
+    monthly, errors = _fetch_tufe_series(TUFE_SERIES, fetch_start, end)
+    source = TUFE_SERIES
+    if not monthly:
+        old_values, old_errors = _fetch_tufe_series(TUFE_OLD_SERIES, fetch_start, end)
+        new_values, new_errors = _fetch_tufe_series(TUFE_NEW_SERIES, fetch_start, end)
+        errors += old_errors + new_errors
+        if old_values and new_values:
+            monthly, anchor = _chain(old_values, new_values)
+            source = (f"{TUFE_OLD_SERIES} + {TUFE_NEW_SERIES} ({anchor:%Y-%m} gözleminde zincirlendi)"
+                      if anchor else f"{TUFE_OLD_SERIES} (yeni seriyle ortak ay yok)")
+        else:
+            monthly = old_values or new_values
+            source = TUFE_OLD_SERIES if old_values else TUFE_NEW_SERIES
+    for error in errors:
+        print(f"  TUFE uyarisi: {error}", flush=True)
+    if not monthly:
+        print("  TUFE cekilemedi", flush=True)
         return {}
 
-    overlap = sorted(set(old_values) & set(new_values))
-    if old_values and new_values and overlap:
-        anchor = overlap[-1]
-        factor = old_values[anchor] / new_values[anchor]
-        new_start = min(new_values)
-        monthly = {day: value for day, value in old_values.items() if day < new_start}
-        monthly.update({day: value * factor for day, value in new_values.items()})
-        print(f"  TUFE: eski/yeni baz {anchor:%Y-%m} gözleminde zincirlendi", flush=True)
-    elif new_values:
-        monthly = dict(new_values)
-        if old_values:
-            print("  TUFE uyarisi: eski/yeni seri ortak ay vermedi; eski seri eklenmedi", flush=True)
-    else:
-        monthly = dict(old_values)
-        print("  TUFE uyarisi: yeni 2025=100 seri alınamadı; yalnızca eski seri kullanılacak", flush=True)
+    # Yayım günü kayabildiği ve EVDS veriyi gün içinde yüklediği için 2 gün pay bırakılır.
+    expected = _latest_released_month(end - dt.timedelta(days=2))
+    last = max(monthly)
+    if last < expected:
+        # GitHub Actions bu satırı çalışma özetinde uyarı olarak gösterir.
+        print(f"::warning title=TUFE guncel degil::Son TUFE ayi {last:%Y-%m}, beklenen {expected:%Y-%m} "
+              f"(kaynak {source}). " + " | ".join(errors), flush=True)
 
     # TÜFE referans ayın başında henüz bilinmez. Ayın 3'ünde, hafta sonuysa
     # takip eden ilk iş gününde yayımlanmış kabul edilir (TÜİK takvim kuralı).
     published = {_release_day(period).isoformat(): value for period, value in monthly.items()}
-    if published:
-        print(f"  TUFE: {len(published)} aylik gozlem, yayim gunlerine hizalandi", flush=True)
+    print(f"  TUFE: {len(published)} aylik gozlem, son ay {last:%Y-%m}, kaynak {source}", flush=True)
     return published
+
+
 def money_market_index(days: list[str], funds: list[tuple[int, list]], max_daily: float = 0.05) -> dict[str, float]:
     """Para piyasası fonlarının eşit ağırlıklı günlük getiri endeksi (başlangıç 100).
 
@@ -312,6 +371,7 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
     return series
 
 
-
-
-
+if __name__ == "__main__":
+    today = dt.date.today()
+    for day, value in sorted(tufe_series(today - dt.timedelta(days=430), today).items())[-6:]:
+        print(f"  {day}  {value:,.2f}")

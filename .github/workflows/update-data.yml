@@ -142,9 +142,12 @@ jobs:
           python scripts/check_imports.py .
 
       # Hesap senaryoları (saat sıralaması, para girişi eşiği, bugün alınan adetler, stopaj,
-      # toplam kazanç kontrolü...). Bir test bile başarısız olursa site yayına çıkmaz.
+      # toplam kazanç kontrolü, TÜFE serisi...). Bir test bile başarısız olursa site yayına çıkmaz.
       - name: Otomatik testler
-        run: node --test tests/*.test.js
+        run: |
+          set -e
+          node --test tests/*.test.js
+          python -m unittest discover -s tests -p "test_*.py"
           python -c "import json,pathlib; [json.loads(pathlib.Path(p).read_text(encoding='utf-8')) for p in pathlib.Path('.').glob('*.json')]"
           echo "$(ls /tmp/esm/*.mjs | wc -l) JS modülü ve JSON dosyaları geçerli"
 
