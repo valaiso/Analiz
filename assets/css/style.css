@@ -242,7 +242,7 @@ tbody tr:hover { background: var(--surface-2); }
 tbody td { font-variant-numeric: tabular-nums; }
 
 /* Dönemsel getiriler: satırlarda dönemler, sütunlarda portföy ve kıyaslar */
-.ret-table th, .ret-table td { text-align: left; }
+.ret-table th, .ret-table td { text-align: left; padding: 9px 8px; }
 .ret-table thead th { text-transform: none; letter-spacing: 0; font-size: .8rem; color: var(--text); vertical-align: bottom; border-bottom: 2px solid var(--col, var(--border)); padding-top: 12px; }
 .ret-table thead th.ret-metric { color: var(--text-dim); font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; border-bottom-color: var(--border); }
 .ret-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; margin-bottom: 6px; font-size: .68rem; font-weight: 800; color: var(--col); background: color-mix(in srgb, var(--col) 20%, transparent); }

@@ -250,12 +250,14 @@ export function renderKiyaslama(ctx) {
     period: { key: 'yb3', label: 'Yıllık bileşik (3 Yıl)' },
     cells: threeYear.cells.map((v) => (isNum(v) ? ((1 + v / 100) ** (1 / 3) - 1) * 100 : null)),
   } : null;
+  // Sütunlar hizalı okunsun diye her değer iki ondalıkla yazılır (+%0,30, +%5,00).
+  const pct2 = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}%${Math.abs(v).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const cellsOf = (row) => {
     const values = row.cells.filter(isNum);
     const best = values.length > 1 ? Math.max(...values) : null;
     return row.cells.map((v, i) => h('td', {
       class: [cls(v), columns[i].mine ? 'ret-mine' : '', isNum(v) && v === best ? 'ret-best' : ''].filter(Boolean).join(' '),
-    }, isNum(v) ? pctSigned(v, 2) : '—'));
+    }, isNum(v) ? pct2(v) : '—'));
   };
   const sectionRow = (text) => h('tr', { class: 'ret-sec' }, h('td', { colspan: String(columns.length + 1) }, text));
   const table = h('div', { class: 'table-wrap' }, h('table', { class: 'ret-table' },
