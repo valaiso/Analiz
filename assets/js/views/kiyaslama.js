@@ -210,29 +210,68 @@ export function renderKiyaslama(ctx) {
     const to = benchBefore(key, lastDate);
     return from > 0 && to > 0 ? (to / from - 1) * 100 : null;
   };
-  const rows = [
-    { label: 'Portföyüm', color: 'var(--accent)', cells: RANGE_LIST.map(portfolioReturn) },
-    ...available.map((key) => ({
-      label: DB.benchmarks[key].label, color: benchStyle(key).color,
-      cells: RANGE_LIST.map((range) => benchReturn(key, range)),
+  // Satırlarda dönemler, sütunlarda portföy ve kıyaslar; her satırın en yüksek getirisi işaretlenir.
+  const PERIODS = [
+    { key: '1h', label: '1 Hafta', days: 7 },
+    { key: '1a', label: '1 Ay', days: 30 },
+    { key: '3a', label: '3 Ay', days: 90 },
+    { key: '6a', label: '6 Ay', days: 180 },
+    { key: 'ybb', label: 'Yıl başından', start: `${String(lastDate || '').slice(0, 4)}-01-01` },
+    { key: '1y', label: '1 Yıl', days: 365 },
+    { key: '2y', label: '2 Yıl', days: 730 },
+    { key: '3y', label: '3 Yıl', days: 1095 },
+    { key: '5y', label: '5 Yıl', days: 1825 },
+    { key: 'bas', label: `Başından${firstRecord ? ` (${fmtDate(firstRecord).replace(/ \d{4}$/, '')})` : ''}` },
+  ].map((p) => (p.start ? { ...p, days: Math.max(1, Math.round((Date.parse(lastDate) - Date.parse(p.start)) / 86400000)) } : p));
+  const COLUMN_INFO = {
+    BIST100: { short: 'BIST 100', mark: 'BI' },
+    SP500TL: { short: 'S&P 500', mark: 'SP' },
+    GRAMALTIN: { short: 'Gram altın', mark: 'Au' },
+    USDTRY: { short: 'Dolar/TL', mark: '$' },
+    TUFE: { short: 'TÜFE', mark: 'TÜ' },
+    PARAPIYASASI: { short: 'PPF', mark: 'PP' },
+  };
+  const ORDER = ['BIST100', 'SP500TL', 'GRAMALTIN', 'USDTRY', 'TUFE', 'PARAPIYASASI'];
+  const benchKeys = [...ORDER.filter((key) => available.includes(key)), ...available.filter((key) => !ORDER.includes(key))];
+  const columns = [
+    { key: 'portfoy', label: 'Portföyüm', title: 'Portföyüm (zaman ağırlıklı)', mark: '◆', color: 'var(--accent)', mine: true,
+      value: (period) => portfolioReturn(period) },
+    ...benchKeys.map((key) => ({
+      key, label: COLUMN_INFO[key]?.short || DB.benchmarks[key].label, title: DB.benchmarks[key].label,
+      mark: COLUMN_INFO[key]?.mark || key.slice(0, 2), color: benchStyle(key).color,
+      value: (period) => benchReturn(key, period),
     })),
   ];
-
-  const table = h('div', { class: 'table-wrap' }, h('table', {},
+  const periodRows = PERIODS.map((period) => ({ period, cells: columns.map((column) => column.value(period)) }))
+    // Hiçbir sütunda verisi olmayan dönem (ör. 5 yıl, veri 3 yıllık) gösterilmez.
+    .filter((row) => row.cells.some(isNum));
+  const threeYear = periodRows.find((row) => row.period.key === '3y');
+  const compoundRow = threeYear ? {
+    period: { key: 'yb3', label: 'Yıllık bileşik (3 Yıl)' },
+    cells: threeYear.cells.map((v) => (isNum(v) ? ((1 + v / 100) ** (1 / 3) - 1) * 100 : null)),
+  } : null;
+  const cellsOf = (row) => {
+    const values = row.cells.filter(isNum);
+    const best = values.length > 1 ? Math.max(...values) : null;
+    return row.cells.map((v, i) => h('td', {
+      class: [cls(v), columns[i].mine ? 'ret-mine' : '', isNum(v) && v === best ? 'ret-best' : ''].filter(Boolean).join(' '),
+    }, isNum(v) ? pctSigned(v, 2) : '—'));
+  };
+  const sectionRow = (text) => h('tr', { class: 'ret-sec' }, h('td', { colspan: String(columns.length + 1) }, text));
+  const table = h('div', { class: 'table-wrap' }, h('table', { class: 'ret-table' },
     h('thead', {}, h('tr', {},
-      h('th', { style: 'text-align:left' }, ''),
-      RANGE_LIST.map((r) => h('th', { title: r.title || null }, r.label)))),
-    h('tbody', {}, rows.map((row) => h('tr', {},
-      h('td', {},
-        h('span', {
-          class: 'swatch',
-          style: `width:9px;height:9px;border-radius:3px;background:${row.color};display:inline-block;margin-right:7px`,
-        }),
-        row.label),
-      row.cells.map((v) => h('td', { class: cls(v) }, isNum(v) ? pctSigned(v, 1) : '—')))))));
+      h('th', { class: 'ret-metric' }, 'Metrik'),
+      columns.map((column) => h('th', {
+        class: column.mine ? 'ret-mine' : '', title: column.title, style: `--col:${column.color}`,
+      }, h('span', { class: 'ret-mark', 'aria-hidden': 'true' }, column.mark), h('span', { class: 'ret-name' }, column.label))))),
+    h('tbody', {},
+      sectionRow('Getiri analizi'),
+      periodRows.map((row) => h('tr', {}, h('td', { class: 'ret-metric' }, row.period.label), cellsOf(row))),
+      compoundRow ? [sectionRow('Yıllık bileşik'),
+        h('tr', {}, h('td', { class: 'ret-metric' }, compoundRow.period.label), cellsOf(compoundRow))] : [])));
 
   root.append(tonedSection('blue', '⇄', 'Dönemsel Getiriler',
-    `Portföy satırı zaman ağırlıklı · kayıt ${firstRecord ? fmtDate(firstRecord) : '—'} tarihinde başladığı için daha uzun aralıklar “—” · Başından = ilk kayıttan bugüne`, table));
+    `● her satırın en yüksek getirisi · Portföyüm zaman ağırlıklı, kayıt ${firstRecord ? fmtDate(firstRecord) : '—'} tarihinde başladığı için daha uzun dönemler “—”`, table));
 
   /* --------------------------------------------------- karşı-olgusal senaryo */
 

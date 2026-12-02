@@ -240,6 +240,18 @@ th.sortable:hover { color: var(--text); }
 tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 tbody tr:hover { background: var(--surface-2); }
 tbody td { font-variant-numeric: tabular-nums; }
+
+/* Dönemsel getiriler: satırlarda dönemler, sütunlarda portföy ve kıyaslar */
+.ret-table th, .ret-table td { text-align: left; }
+.ret-table thead th { text-transform: none; letter-spacing: 0; font-size: .8rem; color: var(--text); vertical-align: bottom; border-bottom: 2px solid var(--col, var(--border)); padding-top: 12px; }
+.ret-table thead th.ret-metric { color: var(--text-dim); font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; border-bottom-color: var(--border); }
+.ret-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; margin-bottom: 6px; font-size: .68rem; font-weight: 800; color: var(--col); background: color-mix(in srgb, var(--col) 20%, transparent); }
+.ret-name { display: block; }
+.ret-table .ret-metric { position: sticky; left: 0; z-index: 1; background: var(--surface); color: var(--text-dim); min-width: 120px; }
+.ret-table .ret-mine { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.ret-table tr.ret-sec td { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-dim); background: color-mix(in srgb, var(--border) 30%, var(--surface)); padding: 7px 10px; }
+.ret-table td.ret-best::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 2px; }
+.ret-table td:not(.up):not(.down):not(.ret-metric) { color: var(--text-dim); }
 td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .code-chip {
