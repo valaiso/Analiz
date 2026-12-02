@@ -21,4 +21,5 @@ vapid-private-key.pem
 
 # Yerel deneme dosyaları
 _rapor-test.html
+_hedef-test.html
 .claude/

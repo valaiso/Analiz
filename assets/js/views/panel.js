@@ -22,6 +22,7 @@ import {
 } from '../asset-groups.js';
 import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, rangeSelector, sortableTable, RANGES } from './common.js';
+import { goalSection } from './goal.js';
 
 /**
  * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
@@ -947,6 +948,19 @@ export function renderPanel(ctx) {
         h('summary', { style: 'cursor:pointer;font-weight:600' }, `${holding.code} işlemleri`),
         tradeTable(holding.code)))));
   }
+
+  /* ------------------------------------------------------------ finansal hedef */
+
+  // Sayfanın en altı. Tasfiyedeki fonlar diğer hesaplarda olduğu gibi burada da sayılmaz.
+  root.append(goalSection({
+    value: hasMidasTotal ? calcTotal : hasMidasImportState ? null : totals.value,
+    today: todayInIstanbul(),
+    start: trackingStart(),
+    notes: [
+      frozenValue > 0.5 ? `${tl(frozenValue)} tasfiyede, hariç` : '',
+      midasTotalPartial ? 'kısmi toplam' : '',
+    ],
+  }));
 
   return root;
 }

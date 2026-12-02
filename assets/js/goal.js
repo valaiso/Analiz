@@ -1,0 +1,182 @@
+/* Finansal hedef hesapları: hedefe ilerleme, enflasyondan arındırılmış hedef ve tahmini varış
+   tarihi. DOM'a dokunmaz; görünüm views/goal.js'te. */
+
+export const GOAL_DEFAULT_TARGET = 1_000_000;
+/** Kötü ve iyi senaryo: beklenen yıllık getirinin bu kadar puan altı ve üstü. */
+export const SCENARIO_SPREAD = 10;
+/** Piyasa verisi yoksa kullanılan varsayımlar (yıllık %). */
+export const FALLBACK_INFLATION = 30;
+/** Projeksiyonun en uzun süresi: 50 yıl. */
+export const MAX_MONTHS = 600;
+
+const DAY = 86_400_000;
+const AVG_MONTH_DAYS = 30.4375;
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const toTime = (iso) => Date.parse(`${iso}T00:00:00Z`);
+
+/* ------------------------------------------------------------------ tarih */
+
+export const shiftDate = (iso, days) => new Date(toTime(iso) + days * DAY).toISOString().slice(0, 10);
+
+/** `months` ay sonrası; ayın günü kısa ayda ay sonuna çekilir (31 Ocak + 1 ay = 28/29 Şubat). */
+export function addMonths(iso, months) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d.toISOString().slice(0, 10);
+}
+
+/** 19 → "1 yıl 7 ay". */
+export function durationText(months) {
+  if (!isNum(months)) return '';
+  if (months <= 0) return 'şimdi';
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  return [years ? `${years} yıl` : '', rest ? `${rest} ay` : ''].filter(Boolean).join(' ');
+}
+
+/* -------------------------------------------------------------- girdi okuma */
+
+/** Tutar girişi: "1.000.000", "1 000 000", "250000,50" → sayı. Boş ya da geçersizse null. */
+export function parseAmount(text) {
+  const clean = String(text ?? '').replace(/[\s₺]/g, '').replace(/\./g, '').replace(',', '.');
+  if (!clean) return null;
+  const value = Number(clean);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Yüzde girişi: "35,5", "35.5", "%35" → 35.5. Boş ya da geçersizse null. */
+export function parsePercent(text) {
+  const clean = String(text ?? '').replace(/[\s%]/g, '').replace(',', '.');
+  if (!clean) return null;
+  const value = Number(clean);
+  return Number.isFinite(value) ? value : null;
+}
+
+/* ------------------------------------------------------------ piyasa serileri */
+
+/** Takvime hizalı seride bir tarihteki (o gün ya da öncesindeki son geçerli) değer. */
+export function valueAt(values, calendar, date) {
+  if (!Array.isArray(values) || !Array.isArray(calendar)) return null;
+  let low = 0;
+  let high = calendar.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (calendar[mid] <= date) low = mid + 1; else high = mid;
+  }
+  for (let i = Math.min(low, values.length) - 1; i >= 0; i -= 1) if (values[i] > 0) return values[i];
+  return null;
+}
+
+/** Serinin `endDate`'e kadar son `days` gündeki değişimi (%). Seri o kadar eskiye gitmiyorsa null. */
+export function trailingChange(values, calendar, endDate, days = 365) {
+  const start = shiftDate(endDate, -days);
+  if (!calendar?.length || calendar[0] > start) return null;
+  const from = valueAt(values, calendar, start);
+  const to = valueAt(values, calendar, endDate);
+  return from > 0 && to > 0 ? (to / from - 1) * 100 : null;
+}
+
+/** İki tarih arasındaki TÜFE çarpanı (ör. 1,05 = %5 artış); veri yoksa 1. */
+export function cpiFactor(values, calendar, fromDate, toDate) {
+  if (!fromDate || !toDate || fromDate >= toDate) return 1;
+  const from = valueAt(values, calendar, fromDate);
+  const to = valueAt(values, calendar, toDate);
+  return from > 0 && to > 0 ? to / from : 1;
+}
+
+/* ------------------------------------------------------------- varsayımlar */
+
+/**
+ * Takip başlangıcından bu yana hesaba giren net paranın aylık ortalaması (kripto aktarımı yeni
+ * para değildir, sayılmaz). İlk haftalarda tahmin şişmesin diye en az 1 ay sayılır.
+ * Takip başlangıcı yoksa null.
+ */
+export function averageMonthlyContribution(flows, start, today) {
+  if (!start || !today || start > today) return null;
+  const total = (flows || [])
+    .filter((flow) => flow.kind !== 'kripto' && flow.date >= start && flow.date <= today)
+    .reduce((sum, flow) => sum + (Number(flow.amount) || 0), 0);
+  const months = Math.max(1, (toTime(today) - toTime(start)) / DAY / AVG_MONTH_DAYS);
+  return total / months;
+}
+
+/**
+ * Kayıtlı ayarlar + piyasa verisi → hesapta kullanılacak varsayımlar. Boş bırakılan alanlar
+ * otomatik dolar: enflasyon son 12 ayın TÜFE'si, getiri son 12 ayın para piyasası fonu (PPF)
+ * ortalaması, aylık katkı takip başlangıcından beri yatırılan paranın aylık ortalaması.
+ * PPF verisi yoksa getiri enflasyona eşit alınır (reel getiri sıfır).
+ * @param {object} saved   settings().goal
+ * @param {{ tufe12m?: number|null, ppf12m?: number|null, contributionHint?: number|null }} market
+ */
+export function resolveGoal(saved = {}, market = {}) {
+  const pick = (value) => (isNum(value) ? value : null);
+  const autoInflation = pick(market.tufe12m);
+  const inflationPct = pick(saved.inflationPct) ?? autoInflation ?? FALLBACK_INFLATION;
+  const autoReturn = pick(market.ppf12m);
+  const returnPct = pick(saved.returnPct) ?? autoReturn ?? inflationPct;
+  const autoContribution = isNum(market.contributionHint) ? Math.max(0, market.contributionHint) : 0;
+  const target = pick(saved.target) > 0 ? saved.target : GOAL_DEFAULT_TARGET;
+  return {
+    target,
+    real: saved.mode === 'real',
+    since: typeof saved.since === 'string' ? saved.since : null,
+    contribution: pick(saved.contribution) !== null ? Math.max(0, saved.contribution) : autoContribution,
+    inflationPct,
+    returnPct,
+    source: {
+      inflation: pick(saved.inflationPct) !== null ? 'user' : autoInflation !== null ? 'tufe' : 'fallback',
+      return: pick(saved.returnPct) !== null ? 'user' : autoReturn !== null ? 'ppf' : 'inflation',
+      contribution: pick(saved.contribution) !== null ? 'user' : isNum(market.contributionHint) ? 'flows' : 'none',
+    },
+  };
+}
+
+/* ------------------------------------------------------------ projeksiyon */
+
+/** Yıllık bileşik oranın aylık karşılığı. */
+export const monthlyRate = (annualPct) => (1 + annualPct / 100) ** (1 / 12) - 1;
+
+/**
+ * Ay ay birikim. Her ay önce getiri işler, sonra katkı eklenir. Katkı her ay enflasyon kadar
+ * artar (maaşla birlikte büyüyen birikim). `real` ise hedef de bugünün parasıyla sabittir:
+ * nominal karşılığı her ay enflasyonla büyür.
+ * @returns {{ values: number[], targets: number[], reachedAt: number|null }}
+ *   values[m] / targets[m]: m ay sonraki değer ve hedef (m = 0 bugün); reachedAt: hedefe ulaşılan
+ *   ilk ay (MAX_MONTHS içinde ulaşılmıyorsa null).
+ */
+export function projectGoal({ value, contribution = 0, returnPct, inflationPct, target, real = false, months = MAX_MONTHS }) {
+  const growth = 1 + monthlyRate(returnPct);
+  const inflation = 1 + monthlyRate(inflationPct);
+  const start = Math.max(0, Number(value) || 0);
+  const values = [start];
+  const targets = [target];
+  let reachedAt = start >= target ? 0 : null;
+  let current = start;
+  for (let month = 1; month <= months; month += 1) {
+    current = current * growth + contribution * inflation ** (month - 1);
+    const goal = real ? target * inflation ** month : target;
+    values.push(current);
+    targets.push(goal);
+    if (reachedAt === null && current >= goal) reachedAt = month;
+  }
+  return { values, targets, reachedAt };
+}
+
+/** Kötü / baz / iyi senaryolar: beklenen getiri ± SCENARIO_SPREAD puan. */
+export function goalScenarios(input) {
+  return [
+    { key: 'low', label: 'Kötü', returnPct: input.returnPct - SCENARIO_SPREAD },
+    { key: 'base', label: 'Baz', returnPct: input.returnPct },
+    { key: 'high', label: 'İyi', returnPct: input.returnPct + SCENARIO_SPREAD },
+  ].map((scenario) => ({ ...scenario, ...projectGoal({ ...input, returnPct: scenario.returnPct }) }));
+}
+
+/** Nominal tutarın `months` ay sonraki alım gücü, bugünün parasıyla. */
+export const todaysMoney = (nominal, inflationPct, months) => nominal / (1 + inflationPct / 100) ** (months / 12);
+
+/** Bugünün parasıyla bir tutarın `months` ay sonraki nominal karşılığı. */
+export const futureMoney = (amount, inflationPct, months) => amount * (1 + inflationPct / 100) ** (months / 12);
