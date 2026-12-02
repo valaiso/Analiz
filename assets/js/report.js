@@ -268,7 +268,7 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
     monthTransactions, monthFlows, monthDividends, fees,
     risk, stopaj, stopajTotal: stopaj.reduce((sum, row) => sum + row.amount, 0),
     insights,
-    frozenCodes: positions.filter((row) => row.frozen).map((row) => row.code),
+    frozenCodes: [...new Set([...positions.filter((row) => row.frozen).map((row) => row.code), ...(end?.frozenCodes || [])])],
     hasSnapshot: Boolean(end), hasStartSnapshot: Boolean(start),
   };
 }

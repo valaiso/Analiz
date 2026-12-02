@@ -957,12 +957,52 @@ export function syncSinceStartLedger(ledger) {
  * Sunucunun kaydettiği günlük değerlerden yalnızca EKSİK günleri doldurur (bugün hariç;
  * cihazın kaydettiği değerlerin üzerine yazmaz). Doldurulan gün sayısını döndürür.
  */
+/**
+ * Tasfiyedeki fonlar hesaplardan çıkarıldı: daha önce kaydedilmiş günlük değerler, takip başlangıç
+ * değeri ve aylık fotoğraflar bir kez (bütün cihazlarda aynı) bu fonların değeri kadar düşürülür.
+ * amount: bu fonların takip başlangıcındaki değeri (adet × birim fiyat; tasfiyede sabit).
+ */
+export function excludeFrozenFromRecords(codes, amount, today) {
+  if (state.frozenExcluded || !(amount > 0) || !Array.isArray(codes) || !codes.length) return false;
+  const round = (value) => Math.round(value * 100) / 100;
+  // Geri dönülebilsin diye dönüşümden önceki değerler saklanır.
+  const before = { valueHistory: { ...(state.valueHistory || {}) }, startValue: state.trackingBaseline?.startValue ?? null };
+  const history = { ...(state.valueHistory || {}) };
+  for (const [date, value] of Object.entries(history)) {
+    if (value > amount) history[date] = round(value - amount);
+  }
+  state.valueHistory = history;
+  if (state.trackingBaseline && state.trackingBaseline.startValue > amount) {
+    state.trackingBaseline = { ...state.trackingBaseline, startValue: round(state.trackingBaseline.startValue - amount) };
+  }
+  const snapshots = { ...(state.monthlySnapshots || {}) };
+  for (const [month, snap] of Object.entries(snapshots)) {
+    if (!snap || snap.frozenCodes) continue;
+    const frozenRows = (snap.rows || []).filter((row) => row.frozen || codes.includes(row.code));
+    const frozenValue = frozenRows.reduce((sum, row) => sum + (Number(row.value) || 0), 0);
+    snapshots[month] = {
+      ...snap,
+      total: round((Number(snap.total) || 0) - frozenValue),
+      frozenValue: round(frozenValue),
+      frozenCodes: frozenRows.map((row) => row.code),
+      rows: (snap.rows || []).filter((row) => !frozenRows.includes(row)),
+    };
+  }
+  state.monthlySnapshots = snapshots;
+  // Sunucunun bu tarihten önce kaydettiği değerler tasfiyedekileri içerir; doldururken düşülür.
+  state.frozenExcluded = { at: today, amount: round(amount), codes: [...codes], before };
+  persist();
+  return true;
+}
+
 export function fillValueGaps(rows, today) {
   const history = { ...(state.valueHistory || {}) };
   let added = 0;
   for (const row of rows || []) {
     const date = String(row?.date || '').slice(0, 10);
-    const value = Math.round(Number(row?.value) * 100) / 100;
+    let value = Math.round(Number(row?.value) * 100) / 100;
+    // Tasfiyedekilerin çıkarıldığı günden önceki sunucu kayıtları onları içerir.
+    if (state.frozenExcluded && date < state.frozenExcluded.at) value = Math.round((value - state.frozenExcluded.amount) * 100) / 100;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(value > 0) || date >= today || history[date] > 0) continue;
     if (!afterTrackingStart(date)) continue;
     history[date] = value;

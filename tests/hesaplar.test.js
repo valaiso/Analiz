@@ -248,3 +248,19 @@ test('TÜFE çizgisi: açıklanmamış ay önceki ayın oranıyla güne yayılı
   near(assert, out[5], 104.6316 * 1.02 ** (1 / 30.44), 1e-9);     // Aralık: Kasım oranıyla
   near(assert, out[1], 100);                                      // ilk ayın oranı bilinmiyor: sabit
 });
+
+test('Tasfiyedeki fonlar kayıtlardan bir kez çıkarılır; sunucunun eski kayıtları da düzeltilerek doldurulur', () => {
+  store.setSetting('trackingStart', '2026-11-03');
+  store.setPortfolioValue('2026-11-17', 706186.47);
+  store.setPortfolioValue('2026-11-18', 706500.12);
+  assert.equal(store.excludeFrozenFromRecords(['THF', 'TP2'], 440805.2, '2026-12-02'), true);
+  near(assert, store.valueHistory()['2026-11-17'], 706186.47 - 440805.2, 0.006);
+  near(assert, store.valueHistory()['2026-11-18'], 706500.12 - 440805.2, 0.006);
+  // İkinci çağrı hiçbir şeyi değiştirmez (her cihazda bir kez).
+  assert.equal(store.excludeFrozenFromRecords(['THF', 'TP2'], 440805.2, '2026-12-02'), false);
+  near(assert, store.valueHistory()['2026-11-17'], 706186.47 - 440805.2, 0.006);
+  // Sunucunun değişiklikten önceki kaydı tasfiyedekileri içerir: düşülerek doldurulur.
+  store.fillValueGaps([{ date: '2026-11-19', value: 706900 }, { date: '2026-12-03', value: 266000 }], '2026-12-04');
+  near(assert, store.valueHistory()['2026-11-19'], 706900 - 440805.2, 0.006);
+  near(assert, store.valueHistory()['2026-12-03'], 266000, 0.006);
+});

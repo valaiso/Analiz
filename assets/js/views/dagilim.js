@@ -37,7 +37,8 @@ export function renderDagilim(ctx) {
     ...(currentMidasPositions() || []),
     ...(currentMidasCryptoPositions() || []),
   ];
-  const measuredLive = addSiteMarketMetrics(liveRaw || []);
+  // Tasfiyedeki fonlar (THF, TP2) dağılıma ve paylara katılmaz.
+  const measuredLive = addSiteMarketMetrics(liveRaw || []).filter((row) => !row.frozen);
   const stockAccount = midasStockAccountValue(measuredLive.filter((row) => !row.midasCryptoSnapshot));
   const stockSummaryTotal = snapshot?.summarySource === 'midas-visible-v1'
     ? Number(snapshot.summary?.totalValue) || 0 : 0;

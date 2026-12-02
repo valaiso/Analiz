@@ -120,13 +120,16 @@ def save_daily_value(user_id: str, day: str, value: float) -> bool:
         return False
 
 
-def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str], dict]:
-    """(şimdiki değer, önceki değer, fiyatı bulunamayan kodlar, grup kırılımı) — ₺ cinsinden."""
+def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str], dict, float]:
+    """(şimdiki değer, önceki değer, fiyatı bulunamayan kodlar, grup kırılımı, tasfiyedeki değer) — ₺.
+
+    Tasfiyedeki fonlar (THF, TP2) değere ve günlük değişime katılmaz; değerleri ayrıca döner.
+    """
     usd = yahoo_quote("USDTRY=X")
     if not usd:
         raise RuntimeError("USD/TRY kuru alınamadı")
     usd_now, usd_prev = usd
-    now_total = prev_total = 0.0
+    now_total = prev_total = frozen_total = 0.0
     missing: list[str] = []
     latest_fund_date = max((str(f.get("date") or "") for f in funds.values()), default="")
     groups: dict[str, list] = {}  # grup -> [₺ değer, adet sayısı]
@@ -143,6 +146,9 @@ def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str],
     for row in cloud.get("positions") or []:
         code, units = str(row.get("code", "")).upper(), float(row.get("units") or 0)
         if not code or units <= 0:
+            continue
+        if code in NO_DAILY_CHANGE:
+            frozen_total += units * float(row.get("price") or 0)
             continue
         meta = funds.get(code, {})
         kind = str(meta.get("kind", "")).upper()
@@ -174,7 +180,7 @@ def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str],
             missing.append(code)
             continue
         add(units, quote[0], quote[1], "USD", "Kripto")
-    return now_total, prev_total, missing, groups
+    return now_total, prev_total, missing, groups, frozen_total
 
 
 def main() -> int:
@@ -213,7 +219,7 @@ def main() -> int:
             print(f"{user_id[:8]}: {user_subs} cihaz aboneliği var ama hesapta Midas pozisyonu yok; "
                   "siteyi Midas verisinin olduğu bilgisayarda bir kez açın")
             continue
-        now_total, prev_total, missing, groups = portfolio_change(cloud, funds)
+        now_total, prev_total, missing, groups, frozen_total = portfolio_change(cloud, funds)
         if prev_total <= 0:
             continue
         # Günün değeri sunucuda da kaydedilir (site açılmasa bile grafikte gün eksik kalmasın).
@@ -230,7 +236,7 @@ def main() -> int:
         sign = "+" if up else "−"
         payload = {
             "title": f"{'🟢' if up else '🔴'} Portföy bugün {sign}%{fmt_tr(pct)} {'arttı' if up else 'düştü'}",
-            "body": f"{sign}₺{fmt_tr(change, 0)} · toplam ₺{fmt_tr(now_total, 0)}"
+            "body": f"{sign}₺{fmt_tr(change, 0)} · toplam ₺{fmt_tr(now_total + frozen_total, 0)}"
                     + (f" · fiyatı alınamayan: {', '.join(missing)}" if missing else ""),
             "tag": f"gunluk-{dt.date.today().isoformat()}",
             "url": "/Analiz/#panel",

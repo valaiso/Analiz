@@ -12,7 +12,7 @@ import {
   transactions, removeTransaction, daysSinceBackup, getMidasAccountSnapshot, valueHistory,
   recordPortfolioValue, recordMonthlySnapshot, setPortfolioValue, removePortfolioValue, cashflows,
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
-  recordDayPositions, dayOpeningRows, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
+  recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
   confirmPendingCashflow, rejectPendingCashflow, dividends, dividendsBetween, manualCashflowsBetween,
 } from '../store.js';
 import {
@@ -184,6 +184,21 @@ export function renderPanel(ctx) {
   // Do not infer an open holding from Midas order history.
   const displayPositions = positionsVerified ? dailyPositions
     : hasMidasTotal ? [] : open.filter((row) => !row.closed);
+  // Tasfiyedeki fonlar (THF, TP2) yalnızca görüntü için listelenir; hiçbir hesaba katılmaz.
+  // Üstteki toplam Midas toplamı olarak kalır; kayıtlar, getiriler, kazanç ve paylar bu
+  // fonlar çıkarılmış "hesaplanan toplam" ile yapılır.
+  const frozenRows = snapshotPositions.filter((row) => row.frozen && isNum(row.marketValueTRY));
+  const frozenValue = frozenRows.reduce((sum, row) => sum + row.marketValueTRY, 0);
+  const calcTotal = midasPortfolioTotal - frozenValue;
+  {
+    const base = trackingBaseline();
+    const codes = frozenRows.map((row) => row.code);
+    const amount = codes.reduce((sum, code) => {
+      const row = base?.rows?.[code];
+      return sum + (row && Number.isFinite(row.units * row.unitTRY) ? row.units * row.unitTRY : 0);
+    }, 0);
+    if (stockPositionsCaptured && codes.length && amount > 0) excludeFrozenFromRecords(codes, amount, todayInIstanbul());
+  }
   const calculatedPositionsValue = snapshotPositions.reduce((sum, row) =>
     sum + (isNum(row.marketValueTRY) ? row.marketValueTRY : 0), 0);
   const accountValueConsistent = !hasMidasTotal || calculatedPositionsValue <= midasPortfolioTotal * 1.1;
@@ -212,7 +227,8 @@ export function renderPanel(ctx) {
   // Hesaplanabilen pozisyonların toplamı her zaman gösterilir; eksik kalanlar
   // ipucunda listelenir. Kart hiçbir zaman tümüyle boş kalmamalı.
   const siteDailyChange = dailyMarket.total;
-  const siteDailyBase = dailyMarket.base;
+  const siteDailyBase = dailyMarket.base - dailyPositions.filter((row) => row.frozen)
+    .reduce((sum, row) => sum + (isNum(row.marketValuePrevTRY) ? row.marketValuePrevTRY : 0), 0);
   const siteDailyPct = siteDailyBase > 0 && isNum(siteDailyChange)
     ? siteDailyChange / siteDailyBase * 100 : null;
   const lastSessionDates = [...new Set(dailyRows.map((row) => row.dailyFromLastSession)
@@ -286,12 +302,14 @@ export function renderPanel(ctx) {
       }, 'Midas’tan yeniden oku')));
   }
   if (hasMidasTotal && midasSnapshotComplete) {
-    recordPortfolioValue(todayInIstanbul(), midasPortfolioTotal);
-    // Aylık rapor için ayın son pozisyon fotoğrafı (ay boyunca güncellenir).
+    recordPortfolioValue(todayInIstanbul(), calcTotal);
+    // Aylık rapor için ayın son pozisyon fotoğrafı (ay boyunca güncellenir); tasfiyedekiler hariç.
     recordMonthlySnapshot(todayInIstanbul(), {
-      total: midasPortfolioTotal,
+      total: calcTotal,
+      frozenValue: Math.round(frozenValue * 100) / 100,
+      frozenCodes: frozenRows.map((row) => row.code),
       cash: stockPositionsCaptured ? stockAccount.cash : 0,
-      rows: snapshotPositions.filter((row) => isNum(row.marketValueTRY) && row.marketValueTRY > 0).map((row) => ({
+      rows: snapshotPositions.filter((row) => !row.frozen && isNum(row.marketValueTRY) && row.marketValueTRY > 0).map((row) => ({
         code: row.code,
         group: assetType(row.code, row.kind, row.category),
         label: assetLabel(row.code) || '',
@@ -417,7 +435,7 @@ export function renderPanel(ctx) {
 
   const totalValueText = hasMidasTotal ? tl(midasPortfolioTotal) : hasMidasImportState ? '—' : tl(totals.value);
   const totalValueSub = hasMidasTotal
-    ? `Hisse/Fon/ETF ${tl(stockMidasTotal)}${stockAccount.cash > 0.5 && stockPositionsCaptured ? ` (${tl(stockAccount.cash)} nakit/takas dahil)` : ''} + Kripto ${tl(cryptoTotal)}${midasTotalPartial ? ' · kısmi toplam' : ''}`
+    ? `Hisse/Fon/ETF ${tl(stockMidasTotal)}${stockAccount.cash > 0.5 && stockPositionsCaptured ? ` (${tl(stockAccount.cash)} nakit/takas dahil)` : ''} + Kripto ${tl(cryptoTotal)}${midasTotalPartial ? ' · kısmi toplam' : ''}${frozenValue > 0.5 ? ` · ${tl(frozenValue)} tasfiyede (${frozenRows.map((row) => row.code).join(', ')}), hesaplamalara katılmaz` : ''}`
     : hasMidasImportState
       ? 'Midas’ın açık pozisyonları doğrulanana kadar hesaplanmıyor'
       : `${totals.fundCount} varlık · ${fmtDate(totals.lastDate)}`;
@@ -447,7 +465,7 @@ export function renderPanel(ctx) {
   // kâr/zarar Fonlar/ETF/Kripto kartlarındaki "Toplam" rozetlerinde kalır.
   // Bugünün kaydı en fazla 30 dakikada bir yazılır; kutu kartlarla aynı anı göstersin diye
   // son kaydın yerine anlık toplam değer kullanılır.
-  const liveEnd = hasMidasTotal && midasSnapshotComplete && real?.endValue > 0 ? midasPortfolioTotal : real?.endValue;
+  const liveEnd = hasMidasTotal && midasSnapshotComplete && real?.endValue > 0 ? calcTotal : real?.endValue;
   const totalGain = real && isNum(real.twr)
     ? { total: liveEnd - real.startValue - real.netFlows, totalPct: ((1 + real.twr / 100) * (liveEnd / real.endValue) - 1) * 100 }
     : { total: null, totalPct: null };
@@ -511,7 +529,7 @@ export function renderPanel(ctx) {
   // (↻ Yenile ile tekrar çalışır).
   if (hasMidasTotal) {
     runDataChecks({
-      snapshot: midasSnapshot, rows: displayPositions, stockAccount, cryptoTotal, total: midasPortfolioTotal,
+      snapshot: midasSnapshot, rows: displayPositions, stockAccount, cryptoTotal, total: midasPortfolioTotal, recordTotal: calcTotal,
       dailyAmount, history: valueHistory(), flows: cashflows(), start: trackingStart(), baseline: trackingBaseline(),
       totalGain: totalGain.total, openingRows,
       realizedSinceStart: !trackingStart() ? 0
@@ -576,7 +594,7 @@ export function renderPanel(ctx) {
   // Midas hesabında grafik yalnızca hesaba kaydedilen günlük toplamlardan
   // çizilir: kayıt ilk Midas toplamının alındığı günden başlar ve her gün eklenir.
   // Midas yoksa işlem kayıtlarından modellenen geçmiş kullanılır.
-  if (hasMidasTotal && midasSnapshotComplete) recordPortfolioValue(todayInIstanbul(), midasPortfolioTotal);
+  if (hasMidasTotal && midasSnapshotComplete) recordPortfolioValue(todayInIstanbul(), calcTotal);
   const storedValues = valueHistory();
   const chartDates = hasMidasTotal
     ? Object.keys(storedValues).filter((date) => isNum(storedValues[date])).sort()
@@ -726,9 +744,10 @@ export function renderPanel(ctx) {
     const positionGroups = groupAssetRows(displayPositions).map((group) => ({
       ...group,
       rows: [...group.rows].sort((a, b) => (b.allocationPct ?? -1) - (a.allocationPct ?? -1)),
-      groupValue: group.rows.reduce((sum, row) => sum + (row.marketValueTRY || 0), 0),
+      // Grup değeri ve payı tasfiyedekiler hariç (kutucukları yine listelenir).
+      groupValue: group.rows.reduce((sum, row) => sum + (row.frozen ? 0 : row.marketValueTRY || 0), 0),
     })).sort((a, b) => b.groupValue - a.groupValue);
-    const share = (value) => (midasPortfolioTotal > 0 ? value / midasPortfolioTotal * 100 : null);
+    const share = (value) => (calcTotal > 0 ? value / calcTotal * 100 : null);
     const groupCard = (group, sub, ...children) => toneCard({
       ...(SECTION_TONES[group.label] || SECTION_TONES.Diğer),
       title: groupTitles[group.label] || group.label, sub,

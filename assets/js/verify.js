@@ -44,7 +44,7 @@ export const lastDataChecks = () => lastResult;
  */
 export function runDataChecks(input) {
   const {
-    snapshot, rows = [], stockAccount, cryptoTotal = 0, total, dailyAmount,
+    snapshot, rows = [], stockAccount, cryptoTotal = 0, total, recordTotal = total, dailyAmount,
     history = {}, flows = [], start, baseline, pending, oversold = [], totalGain = null, realizedSinceStart = 0,
     dividendsSinceStart = 0, openingRows = null,
   } = input;
@@ -172,10 +172,10 @@ export function runDataChecks(input) {
   const dates = Object.keys(history).filter((d) => isNum(history[d]) && history[d] > 0).sort();
   if (dates.length) {
     const todayRecord = history[dates.at(-1)];
-    if (dates.at(-1) === expectedDay && isNum(total) && total > 0) {
-      const gap = Math.abs(todayRecord / total - 1);
+    if (dates.at(-1) === expectedDay && isNum(recordTotal) && recordTotal > 0) {
+      const gap = Math.abs(todayRecord / recordTotal - 1);
       add(gap > 0.005 ? 'warn' : 'ok', 'Bugünün kaydı güncel',
-        gap > 0.005 ? `Kayıtlı ${tl(todayRecord)}, şu an ${tl(total)}; kayıt birkaç dakika içinde güncellenir.`
+        gap > 0.005 ? `Kayıtlı ${tl(todayRecord)}, şu an ${tl(recordTotal)}; kayıt birkaç dakika içinde güncellenir.`
           : `${dates.at(-1)} kaydı ${tl(todayRecord)}.`);
     }
     const missing = tradingDaysBetween(dates[0], dates.at(-1)).filter((d) => !(d in history));
