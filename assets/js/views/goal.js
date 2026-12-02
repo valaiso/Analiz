@@ -10,7 +10,7 @@ import { rangeSelector } from './common.js';
 import {
   SCENARIO_SPREAD, MAX_MONTHS,
   addMonths, durationText, parseAmount, parsePercent, trailingChange, cpiFactor,
-  averageMonthlyContribution, resolveGoal, goalScenarios, todaysMoney,
+  MIN_CONTRIBUTION_MONTHS, typicalMonthlyContribution, resolveGoal, goalScenarios, projectGoal, todaysMoney,
 } from '../goal.js';
 
 // Panel dakikada bir yeniden çizilir: açık ayar formu, yazılmakta olan değerler ve imlecin
@@ -31,13 +31,17 @@ const round1 = (value) => (isNum(value) ? Math.round(value * 10) / 10 : null);
 const SOURCE_TEXT = {
   return: { user: 'senin girdiğin', ppf: 'son 12 ay para piyasası fonu ortalaması', inflation: 'PPF verisi yok, enflasyon kadar' },
   inflation: { user: 'senin girdiğin', tufe: 'son 12 ayın TÜFE’si', fallback: 'varsayılan' },
-  contribution: { user: 'senin girdiğin', flows: 'yatırdığın paranın aylık ortalaması', none: 'katkı yok' },
+  contribution: {
+    user: 'senin girdiğin',
+    flows: 'tam aylarda yatırdığın paranın medyanı',
+    none: `en az ${MIN_CONTRIBUTION_MONTHS} tam aylık yatırım kaydı yok, katkı varsayılmadı`,
+  },
 };
 
 /** Hedef için piyasa verisinden otomatik varsayımlar. */
 function marketInputs(today, start) {
   const calendar = DB.calendar || [];
-  const hint = averageMonthlyContribution(cashflows(), start, today);
+  const hint = typicalMonthlyContribution(cashflows(), start, today);
   return {
     tufe12m: round1(trailingChange(DB.benchmarks?.TUFE?.values, calendar, today)),
     ppf12m: round1(trailingChange(DB.benchmarks?.PARAPIYASASI?.values, calendar, today)),
@@ -229,6 +233,12 @@ export function goalSection({ value, today, start, notes = [] }) {
     const progress = targetNow > 0 ? value / targetNow : 0;
     const remaining = Math.max(0, targetNow - value);
     const arrival = isNum(months) ? addMonths(today, months) : null;
+    const withContribution = goal.contribution > 0;
+    const contributionText = withContribution ? `aylık ${tl(goal.contribution, { compact: true })} katkıyla` : 'katkısız, yalnız getiriyle';
+    // Katkı varsayıldıysa yalnız getiriyle (katkısız) varış da gösterilir: büyümenin payı görünsün.
+    const growthOnly = withContribution && months > 0
+      ? projectGoal({ value, contribution: 0, returnPct: goal.returnPct, inflationPct: goal.inflationPct, target: targetNow, real: goal.real }).reachedAt
+      : null;
 
     // Hedefin enflasyondan arındırılmış karşılığı: nominal hedefte varış günü alım gücü,
     // "bugünün parasıyla" hedefte varış günü gereken nominal tutar.
@@ -253,7 +263,7 @@ export function goalSection({ value, today, start, notes = [] }) {
         stat('Şu anki değer', tl(value), notes.filter(Boolean).join(' · ') || 'hedefe sayılan portföy'),
         stat('Hedefe kalan', remaining > 0 ? tl(remaining) : 'Ulaşıldı', goal.real ? 'bugünün parasıyla' : 'nominal'),
         stat('Tahmini varış', arrival ? (months === 0 ? 'Bugün' : monthYear(arrival)) : `${MAX_MONTHS / 12}+ yıl`,
-          months > 0 ? `${durationText(months)} sonra · baz senaryo` : months === 0 ? 'hedefe ulaşıldı' : 'bu varsayımlarla ulaşılmıyor', true),
+          months > 0 ? `${durationText(months)} sonra · ${contributionText}` : months === 0 ? 'hedefe ulaşıldı' : 'bu varsayımlarla ulaşılmıyor', true),
         realStat)));
 
     // Senaryolar: beklenen getiri ± SCENARIO_SPREAD puan; reel getiri enflasyondan arındırılmış.
@@ -287,7 +297,7 @@ export function goalSection({ value, today, start, notes = [] }) {
     const chartBox = h('div', { class: 'goal-chart' });
     wrap.append(h('div', {},
       h('div', { class: 'goal-subhead' }, h('h3', {}, 'Birikim projeksiyonu'),
-        h('span', {}, `${durationText(horizon)} · aylık ${tl(goal.contribution, { compact: true })} katkıyla`)),
+        h('span', {}, `${durationText(horizon)} · ${contributionText}`)),
       chartBox));
     lineChart(chartBox, {
       dates, series, height: 240,
@@ -299,7 +309,11 @@ export function goalSection({ value, today, start, notes = [] }) {
     wrap.append(h('p', { class: 'goal-foot' },
       `Varsayımlar: yıllık getiri ${pct(goal.returnPct, 1)} (${SOURCE_TEXT.return[goal.source.return]}), `
       + `enflasyon ${pct(goal.inflationPct, 1)} (${SOURCE_TEXT.inflation[goal.source.inflation]}), `
-      + `aylık katkı ${tl(goal.contribution, { compact: true })} (${SOURCE_TEXT.contribution[goal.source.contribution]}; her ay enflasyon kadar artar). `
+      + `aylık katkı ${tl(goal.contribution, { compact: true })} (${SOURCE_TEXT.contribution[goal.source.contribution]}`
+      + `${withContribution ? '; her ay enflasyon kadar artar' : ''}). `
+      + (withContribution && months > 0
+        ? `Katkısız, yalnız getiriyle varış: ${growthOnly === null ? `${MAX_MONTHS / 12}+ yıl` : monthYear(addMonths(today, growthOnly))}. ` : '')
+      + (goal.source.contribution === 'user' ? '' : 'Her ay düzenli yatırım yapıyorsan tutarını Ayarla’dan gir. ')
       + `Senaryolar ±${SCENARIO_SPREAD} puan. Tahmindir, garanti değildir.`));
     return wrap;
   };

@@ -91,17 +91,40 @@ test('Değer arama: tarihten önceki son geçerli değer; boşlar atlanır', () 
   assert.equal(G.valueAt([10, 11, 12], calendar, '2025-12-31'), null);
 });
 
-test('Aylık katkı önerisi: kripto aktarımı ve takip öncesi akışlar sayılmaz, en az 1 ay', () => {
+test('Aylık katkı: hesabın ilk doldurulduğu ay düzenli katkı sayılmaz (yeni takipte katkı yok)', () => {
+  // Takip 3 Kasım'da başladı; Kasım'daki ~179 bin ₺ hesabın ilk doldurulması. Eskiden bu tutar
+  // "her ay 179 bin" sanılıyor ve 1 milyona 4 ayda varılıyordu.
   const flows = [
-    { date: '2026-10-01', amount: 99_000 },                 // takip öncesi
-    { date: '2026-10-20', amount: 20_000 },
-    { date: '2026-11-10', amount: 30_000, kind: 'kripto' }, // yeni para değil
-    { date: '2026-11-25', amount: 10_000 },
+    { date: '2026-11-04', amount: 106_348.2 }, { date: '2026-11-09', amount: 9_043.32 },
+    { date: '2026-11-16', amount: 63_346.36 },
   ];
-  near(assert, G.averageMonthlyContribution(flows, '2026-10-16', '2026-10-30'), 20_000);  // 14 gün → 1 ay
-  const twoMonths = G.averageMonthlyContribution(flows, '2026-10-16', '2026-12-16');
-  near(assert, twoMonths, 30_000 / (61 / 30.4375), 1e-6);
-  assert.equal(G.averageMonthlyContribution(flows, null, '2026-12-02'), null);
+  assert.equal(G.typicalMonthlyContribution(flows, '2026-11-03', '2026-12-02'), null);
+  // Başlangıç ayından sonra 3 tam ay dolmadan da tahmin yok (Aralık, Ocak tam; Şubat yarım).
+  assert.equal(G.typicalMonthlyContribution(flows, '2026-11-03', '2027-02-20'), null);
+  assert.equal(G.typicalMonthlyContribution(flows, null, '2026-12-02'), null);
+});
+
+test('Aylık katkı: tam ayların medyanı; tek seferlik büyük yatırım, kripto ve yarım ay sayılmaz', () => {
+  const flows = [
+    { date: '2026-11-04', amount: 170_000 },                // başlangıç ayı
+    { date: '2026-12-05', amount: 15_000 },
+    { date: '2027-01-06', amount: 12_000 }, { date: '2027-01-20', amount: 3_000 },
+    { date: '2027-02-03', amount: 250_000 },                // tek seferlik (ikramiye vb.)
+    { date: '2027-02-10', amount: 40_000, kind: 'kripto' }, // yeni para değil
+    { date: '2027-03-04', amount: -5_000 },
+    { date: '2027-04-02', amount: 99_000 },                 // içinde bulunulan ay
+  ];
+  // Aralık 15k, Ocak 15k, Şubat 250k, Mart −5k → medyan 15k.
+  near(assert, G.typicalMonthlyContribution(flows, '2026-11-03', '2027-04-10'), 15_000);
+  // 3 tam ay: Aralık 15k, Ocak 15k, Şubat 250k → medyan 15k.
+  near(assert, G.typicalMonthlyContribution(flows, '2026-11-03', '2027-03-01'), 15_000);
+});
+
+test('Kullanıcının kartı: katkısız 268 bin ₺, %44,5 getiriyle 1 milyona ~3,6 yılda varır', () => {
+  const months = G.projectGoal({ value: 268_436, contribution: 0, returnPct: 44.5, inflationPct: 29.8, target: 1_000_000 }).reachedAt;
+  assert.ok(months >= 42 && months <= 44, `ay: ${months}`);
+  const old = G.projectGoal({ value: 268_436, contribution: 178_973, returnPct: 44.5, inflationPct: 29.8, target: 1_000_000 }).reachedAt;
+  assert.equal(old, 4);   // eski varsayımla çıkan Nisan 2027
 });
 
 test('Varsayımlar: boş alanlar piyasa verisinden, girilenler kullanıcının', () => {

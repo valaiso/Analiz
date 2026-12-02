@@ -10,7 +10,6 @@ export const FALLBACK_INFLATION = 30;
 export const MAX_MONTHS = 600;
 
 const DAY = 86_400_000;
-const AVG_MONTH_DAYS = 30.4375;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const toTime = (iso) => Date.parse(`${iso}T00:00:00Z`);
 
@@ -90,24 +89,35 @@ export function cpiFactor(values, calendar, fromDate, toDate) {
 
 /* ------------------------------------------------------------- varsayımlar */
 
+/** Aylık katkı tahmini için gereken en az tam ay. */
+export const MIN_CONTRIBUTION_MONTHS = 3;
+
 /**
- * Takip başlangıcından bu yana hesaba giren net paranın aylık ortalaması (kripto aktarımı yeni
- * para değildir, sayılmaz). İlk haftalarda tahmin şişmesin diye en az 1 ay sayılır.
- * Takip başlangıcı yoksa null.
+ * Düzenli aylık yatırımın tahmini: takip başlangıcından sonraki tam takvim aylarında (en çok son
+ * 12) yatırılan net paranın medyanı. Başlangıç ayı (hesabın ilk kez doldurulduğu ay) ve içinde
+ * bulunulan yarım ay sayılmaz; medyan tek seferlik büyük yatırımı ayıklar. Kripto aktarımı yeni
+ * para değildir. En az MIN_CONTRIBUTION_MONTHS tam ay yoksa null: ilk yatırım aylık katkı sanılmaz.
  */
-export function averageMonthlyContribution(flows, start, today) {
+export function typicalMonthlyContribution(flows, start, today) {
   if (!start || !today || start > today) return null;
-  const total = (flows || [])
-    .filter((flow) => flow.kind !== 'kripto' && flow.date >= start && flow.date <= today)
-    .reduce((sum, flow) => sum + (Number(flow.amount) || 0), 0);
-  const months = Math.max(1, (toTime(today) - toTime(start)) / DAY / AVG_MONTH_DAYS);
-  return total / months;
+  const nextMonth = (month) => addMonths(`${month}-01`, 1).slice(0, 7);
+  const months = [];
+  for (let month = nextMonth(start.slice(0, 7)); month < today.slice(0, 7); month = nextMonth(month)) months.push(month);
+  if (months.length < MIN_CONTRIBUTION_MONTHS) return null;
+  const totals = new Map(months.slice(-12).map((month) => [month, 0]));
+  for (const flow of flows || []) {
+    const month = String(flow.date || '').slice(0, 7);
+    if (flow.kind !== 'kripto' && totals.has(month)) totals.set(month, totals.get(month) + (Number(flow.amount) || 0));
+  }
+  const sorted = [...totals.values()].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 /**
  * Kayıtlı ayarlar + piyasa verisi → hesapta kullanılacak varsayımlar. Boş bırakılan alanlar
  * otomatik dolar: enflasyon son 12 ayın TÜFE'si, getiri son 12 ayın para piyasası fonu (PPF)
- * ortalaması, aylık katkı takip başlangıcından beri yatırılan paranın aylık ortalaması.
+ * ortalaması, aylık katkı tam aylarda yatırılan paranın medyanı (veri azsa katkı yok).
  * PPF verisi yoksa getiri enflasyona eşit alınır (reel getiri sıfır).
  * @param {object} saved   settings().goal
  * @param {{ tufe12m?: number|null, ppf12m?: number|null, contributionHint?: number|null }} market
