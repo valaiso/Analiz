@@ -175,6 +175,30 @@ test('Para girişi seçilen günle kaydedilir; reddedilen taramanın penceresi s
   assert.deepEqual(store.scanRebuild().windows.map((w) => w.key), [current.key]);
 });
 
+test('Hafta sonu taramasında bulunan para Cuma\'ya yazılır; sonraki düzeltmede ikinci kez eklenmez', () => {
+  const fri = { key: '2026-12-04T09:00:00.000Z|', at: '2026-12-04T09:00:00.000Z', total: 1000, units: {}, unitTRY: {} };
+  const sat = { key: '2026-12-12T09:00:00.000Z|', at: '2026-12-12T09:00:00.000Z', total: 2000, units: {}, unitTRY: {} };
+  store.updateMidasBaseline(fri, null);
+  store.updateMidasBaseline(sat, { amount: 1000 });
+  assert.equal(store.pendingCashflow().date, '2026-12-11');   // Cumartesi 12 → Cuma 11
+  store.confirmPendingCashflow();
+  const flow = store.cashflows().find((item) => item.amount === 1000 && item.to === '2026-12-11');
+  assert.equal(flow.date, '2026-12-11');
+  // Cumartesi taramasından 30 Aralık'a kadarki pencere: Cuma'ya yazılan para tekrar eklenmez
+  const next = { account: 'stock', from: sat.at, to: SCAN2 };
+  const out = windowCorrections(next, ['2026-12-11', '2026-12-14', '2026-12-29'], [], [{ date: flow.date, amount: flow.amount }], priceTRY);
+  assert.deepEqual(out, { '2026-12-14': 0, '2026-12-29': 0 });
+});
+
+test('Gece yarısından sonraki tarama İstanbul gününe yazılır (UTC\'de önceki gün olsa da)', () => {
+  const a = { key: '2027-03-01T09:00:00.000Z|', at: '2027-03-01T09:00:00.000Z', total: 1, units: {}, unitTRY: {} };
+  const b = { key: '2027-03-09T22:30:00.000Z|', at: '2027-03-09T22:30:00.000Z', total: 900, units: {}, unitTRY: {} }; // 10 Mart 01:30
+  store.updateMidasBaseline(a, null);
+  store.updateMidasBaseline(b, { amount: 899 });
+  assert.equal(store.pendingCashflow().date, '2027-03-10');
+  store.confirmPendingCashflow();
+});
+
 test('Geçersiz gün seçilirse para hareketi tarama gününe yazılır', () => {
   const a = { key: '2027-02-01T09:00:00.000Z|', at: '2027-02-01T09:00:00.000Z', total: 1, units: {}, unitTRY: {} };
   const b = { key: '2027-02-10T09:00:00.000Z|', at: '2027-02-10T09:00:00.000Z', total: 500, units: {}, unitTRY: {} };

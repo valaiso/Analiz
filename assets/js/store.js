@@ -470,7 +470,10 @@ export function updateMidasBaseline(baseline, detected) {
       amount: Math.round(detected.amount * 100) / 100,
       from: previous?.at || null,
       to: baseline.at,
-      date: String(baseline.at || '').slice(0, 10),
+      // Taramanın değeri hangi güne kaydediliyorsa para da o güne yazılır: İstanbul günü, hafta
+      // sonu taramasında Cuma. (UTC günü kullanılınca Cumartesi okutulan para, Cuma değerinde
+      // varken Cumartesi'ye düşüyor; sonraki taramanın aradaki gün düzeltmesi onu ikinci kez ekliyordu.)
+      date: tradingDateFor(istanbulDay(baseline.at) || String(baseline.at || '').slice(0, 10)),
       key: baseline.key,
       previousBaseline: previous,
     };
