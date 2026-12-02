@@ -366,6 +366,9 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
   padding: 11px 13px; font-size: .86rem; color: var(--text);
 }
 .notice.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+/* Para hareketi sorusundaki gün seçimi */
+.cashflow-date { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 8px 0; }
+.cashflow-date label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 
 /* --------------------------------------------------------------------- modal */
 

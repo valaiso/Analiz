@@ -8,7 +8,7 @@ import {
 } from '../data.js';
 import {
   transactions, addTransaction, updateTransaction, removeTransaction, allTransactions, addMidasTransactions,
-  isStoredMidasTransaction, saveMidasAccountSnapshot, pruneMidasHistory, trackingStart, afterTrackingStart,
+  isStoredMidasTransaction, saveMidasAccountSnapshot, pruneMidasHistory, trackingStart, afterTrackingStart, recordScanTrades,
   dividends, addDividend, removeDividend, cashflows, addManualCashflow, removeCashflow,
 } from '../store.js';
 import { currentMidasPositions } from '../asset-groups.js';
@@ -267,6 +267,8 @@ async function readMidas(ctx, button) {
       result.rows = [...older, ...fresh];
     }
     logMidas(`Midas okuyucu sürümü: ${result.extensionVersion}.`);
+    // Son taramadan beri olan emirler (kapanan pozisyonlarınki dahil) aradaki günlerin düzeltmesi için saklanır.
+    recordScanTrades(result.rows, 'stock');
     saveMidasAccountSnapshot({
       capturedAt: new Date().toISOString(),
       summary: result.accountSummary,
@@ -467,6 +469,7 @@ async function readMidasCrypto(ctx, button) {
       row.price = row.currency === 'TRY' ? row.price / rate : row.price * rate;
       row.currency = asset.currency;
     }
+    recordScanTrades(result.rows, 'crypto');
     const stored = addLocalMarketAssets([...assetByCode.values()]);
     logMidas(`${result.scannedPages} sayfa tarandı; ${result.rows.length} kripto emri okundu, ${stored} kripto fiyat geçmişi eşitlendi.`);
     for (const [code, error] of Object.entries(result.marketErrors || {})) logMidas(`${code}: ${error}`);

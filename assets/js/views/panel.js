@@ -13,8 +13,9 @@ import {
   recordPortfolioValue, recordMonthlySnapshot, setPortfolioValue, removePortfolioValue, cashflows,
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
-  confirmPendingCashflow, rejectPendingCashflow, dividends, dividendsBetween, manualCashflowsBetween,
+  confirmPendingCashflow, rejectPendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
 } from '../store.js';
+import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps } from '../scan-rebuild.js';
 import {
   currentMidasPositions, currentMidasCryptoPositions, addSiteMarketMetrics, applyDailyMarketTransactions,
   groupAssetRows, assetType, midasStockAccountValue, assetLabel, fundStopajRate, midasBaseline,
@@ -58,6 +59,8 @@ let heroShowsTotal = false;
 // Portföy grafiğinin seçimleri: site dakikada bir yeniden çizilince başa dönmesin.
 let savedChartRange = 'all';
 let savedChartMode = 'deger';
+// Para hareketi sorusunda seçilen gün: panel dakikada bir yeniden çizilince öneriye dönmesin.
+let pendingDateChoice = { key: null, date: null };
 
 export function renderPanel(ctx) {
   const { analysis, navigate } = ctx;
@@ -296,7 +299,8 @@ export function renderPanel(ctx) {
   if (oldestScanDays >= MIDAS_STALE_DAYS) {
     root.append(h('div', { class: 'notice warn' },
       `${midasScanAges.map(([label]) => label).join(' ve ')} son Midas taraması ${oldestScanDays} gün önce yapıldı. Fiyatlar güncel ama adet, ortalama maliyet ve nakit o günkü haliyle duruyor; `
-      + 'bu sürede alım/satım, temettü ya da para yatırma olduysa toplam değer yanlış olabilir. ',
+      + 'bu sürede alım/satım, temettü ya da para yatırma olduysa toplam değer yanlış olabilir. '
+      + 'Okuttuğunda aradaki günler işlem geçmişinden düzeltilir. ',
       h('button', {
         class: 'btn btn-sm', type: 'button', style: 'margin-left:6px',
         onclick: () => navigate('islemler'),
@@ -360,32 +364,60 @@ export function renderPanel(ctx) {
       const threshold = cashflowThreshold(previousBaseline, weekly);
       return { ...rawChange, amount, threshold, weekly, significant: Math.abs(amount) >= threshold };
     })() : null;
-    updateMidasBaseline(currentBaseline, change?.significant ? change : null);
+    const updated = updateMidasBaseline(currentBaseline, change?.significant ? change : null);
+    // İki tarama arasındaki günler okunan emirler ve para hareketleriyle düzeltilir (scan-rebuild.js).
+    if (updated && previousBaseline?.key) {
+      addScanWindows(currentBaseline.key, accountWindows(previousBaseline.key, currentBaseline.key).filter(hasInteriorDays));
+    }
   } else if (currentBaseline?.book) {
     attachBaselineBook(currentBaseline.key, currentBaseline.book);
   }
   const pending = pendingCashflow();
   if (pending) {
     const deposit = pending.amount > 0;
+    // Para hangi gün girdi/çıktı: aradaki emirlerden önerilir, kullanıcı değiştirebilir. Gün,
+    // gerçek getiride ve aradaki günlerin düzeltilmesinde kullanılır.
+    const when = pendingFlowDate(pending);
+    const choiceKey = `${pending.key || ''}|${pending.date}|${pending.amount}`;
+    if (pendingDateChoice.key !== choiceKey) pendingDateChoice = { key: choiceKey, date: when.date };
+    const dateInput = h('input', {
+      type: 'date', value: pendingDateChoice.date, min: when.min, max: when.max,
+      'aria-label': deposit ? 'Paranın yatırıldığı gün' : 'Paranın çekildiği gün',
+      onchange: (event) => { pendingDateChoice = { key: choiceKey, date: event.target.value }; },
+    });
+    const chosenDate = () => {
+      const value = dateInput.value;
+      return value && value >= when.min && value <= when.max ? value : when.date;
+    };
+    const dateReason = when.reason === 'alim' ? 'aradaki alımlara önceki nakit ilk bu gün yetmedi'
+      : when.reason === 'satis' ? 'çekilen tutar kadar nakit ilk bu gün oluştu'
+        : 'aradaki işlemlerden gün çıkarılamadı; bilmiyorsan böyle bırak';
+    const dateField = h('div', { class: 'cashflow-date' },
+      h('label', {}, deposit ? 'Hangi gün yatırdın? ' : 'Hangi gün çektin? ', dateInput),
+      h('span', { class: 'dim' }, ` Öneri: ${fmtDate(when.date)} (${dateReason}).`));
     root.append(h('div', { class: 'notice warn' },
       h('strong', {}, deposit ? `Hesaba ${tl(pending.amount)} para eklendi mi?` : `Hesaptan ${tl(-pending.amount)} para çekildi mi?`),
       ` Son iki Midas taraması arasında (${pending.from ? fmtDate(pending.from.slice(0, 10)) : '—'} → ${fmtDate(pending.date)}) toplam değer, hisse/fon/ETF/kripto fiyat hareketiyle açıklanamayacak kadar ${deposit ? 'arttı' : 'azaldı'}. `
       + 'Evet dersen yatırılan para olarak kaydedilir ve gerçek getiri hesabında getiri sayılmaz. '
       + 'Bu tutarın içinde temettü varsa İşlemler → Temettü Geliri’ne gir; temettü kadarı otomatik olarak getiriye geçer. ',
+      dateField,
       h('button', {
         class: 'btn btn-sm btn-primary', type: 'button', style: 'margin-left:6px',
-        onclick: () => { confirmPendingCashflow(); ctx.refresh(); },
+        onclick: () => { confirmPendingCashflow(null, chosenDate()); ctx.refresh(); },
       }, deposit ? 'Evet, para ekledim' : 'Evet, para çektim'),
       deposit ? h('button', {
         class: 'btn btn-sm', type: 'button', style: 'margin-left:6px',
         title: 'Kripto satıp parayı yatırım hesabına aktardıysan seç: yeni para sayılmaz, kâr gibi de görünmez',
-        onclick: () => { confirmPendingCashflow('kripto'); toast('Kripto aktarımı olarak kaydedildi; yeni para sayılmadı'); ctx.refresh(); },
+        onclick: () => { confirmPendingCashflow('kripto', chosenDate()); toast('Kripto aktarımı olarak kaydedildi; yeni para sayılmadı'); ctx.refresh(); },
       }, 'Hayır, kripto parası aktarıldı') : null,
       h('button', {
         class: 'btn btn-sm', type: 'button', style: 'margin-left:6px',
         onclick: () => { rejectPendingCashflow(); navigate('islemler'); },
       }, 'Hayır, Midas’ı yeniden eşitle')));
   }
+  // Geç okutulan taramada aradaki günler düzeltilir; değer değiştiyse panel yeniden çizilir.
+  rebuildScanGaps().then((changed) => { if (changed) ctx.refresh(); })
+    .catch((error) => console.warn('Aradaki günler düzeltilemedi', error));
   const real = hasMidasTotal ? realReturn(valueHistory(), cashflows()) : null;
   const realDividends = real ? dividends().filter((item) => item.date > real.startDate && item.date >= (trackingStart() || ''))
     .reduce((sum, item) => sum + item.amount, 0) : 0;

@@ -471,6 +471,7 @@ export function updateMidasBaseline(baseline, detected) {
       from: previous?.at || null,
       to: baseline.at,
       date: String(baseline.at || '').slice(0, 10),
+      key: baseline.key,
       previousBaseline: previous,
     };
   }
@@ -483,11 +484,13 @@ export function updateMidasBaseline(baseline, detected) {
  * kind === 'kripto': yeni para değil, kripto hesabında bekleyen (sitenin saymadığı
  * USDT/TL) paranın yatırım hesabına geçişi. Kâr sayılmasın diye yine girişten düşülür.
  */
-export function confirmPendingCashflow(kind) {
+export function confirmPendingCashflow(kind, date = null) {
   const pending = state.pendingCashflow;
   if (!pending) return false;
+  // Kullanıcının seçtiği gün (iki tarama arası); geçersizse tarama günü.
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && date <= pending.date ? date : pending.date;
   state.cashflows = [...cashflows(), {
-    id: uid(), date: pending.date, amount: pending.amount, source: 'midas-tespit',
+    id: uid(), date: day, amount: pending.amount, source: 'midas-tespit',
     from: pending.from ? String(pending.from).slice(0, 10) : null, to: pending.date,
     ...(kind === 'kripto' ? { kind: 'kripto', note: 'kripto bakiyesinin yatırım hesabına geçişi (yeni para değil)' } : {}),
   }].sort((a, b) => a.date.localeCompare(b.date));
@@ -505,10 +508,159 @@ export function rejectPendingCashflow() {
   const pending = state.pendingCashflow;
   if (!pending) return false;
   state.rejectedBaselineKey = state.midasBaseline?.key || null;
+  // Şüpheli taramanın aradaki günler penceresi de silinir; sonraki tarama yeni pencere açar.
+  const key = pending.key || state.midasBaseline?.key;
+  if (key && state.scanRebuild) {
+    const current = scanRebuild();
+    state.scanRebuild = { ...current, windows: current.windows.filter((w) => w.key !== key) };
+  }
   state.midasBaseline = pending.previousBaseline || null;
   state.pendingCashflow = null;
   persist();
   return true;
+}
+
+/* ------------------------------------------------------ geç tarama düzeltmesi */
+
+// Midas geç okutulunca aradaki günler işlem geçmişinden düzeltilir (scan-rebuild.js).
+// trades: taramada okunan emirler (kapanan pozisyonlarınki dahil; içe aktarım onayı beklenmez);
+// windows: bir hesabın iki taraması arası; base: günün düzeltilmemiş değeri; written: düzeltmenin
+// yazdığı değer; manual: düzeltmeden sonra elle değiştirilen (bir daha dokunulmayan) gün.
+export function scanRebuild() {
+  const value = state.scanRebuild || {};
+  const map = (item) => (item && typeof item === 'object' && !Array.isArray(item) ? item : {});
+  return {
+    trades: Array.isArray(value.trades) ? value.trades : [],
+    windows: Array.isArray(value.windows) ? value.windows : [],
+    base: map(value.base),
+    written: map(value.written),
+    manual: map(value.manual),
+  };
+}
+
+/** Son işlenen taramanın bu hesap için günü (sonraki pencere buradan başlar). */
+function lastScanDay(account) {
+  const part = String(state.midasBaseline?.key || '').split('|')[account === 'crypto' ? 1 : 0];
+  return istanbulDay(part);
+}
+
+/** Hiçbir pencerenin kullanmadığı ve son taramadan önceki emirler atılır. */
+function prunedScanTrades(trades, windows) {
+  return trades.filter((t) => {
+    const since = lastScanDay(t.account);
+    if (!since || t.date >= since) return true;
+    return windows.some((w) => w.account === t.account
+      && t.date >= (istanbulDay(w.from) || '') && t.date <= (istanbulDay(w.to) || ''));
+  });
+}
+
+/**
+ * Taramada okunan emirleri saklar (yalnızca son taramadan beri olanlar). İçe aktarımdan
+ * bağımsızdır: tamamen satılıp kapanan pozisyonun emirleri de aradaki günler için gerekir.
+ * account: 'stock' (yatırım hesabı) ya da 'crypto'. Eklenen/değişen emir sayısını döndürür.
+ */
+export function recordScanTrades(rows, account) {
+  if (!Array.isArray(rows) || (account !== 'stock' && account !== 'crypto')) return 0;
+  const current = scanRebuild();
+  const since = lastScanDay(account) || new Date(Date.now() - 62 * 86400000).toISOString().slice(0, 10);
+  const norm = (row) => ({
+    code: String(row?.code || '').trim().toLocaleUpperCase('tr'),
+    type: row?.type === 'SAT' ? 'SAT' : 'AL',
+  });
+  const siblings = new Set(rows.filter((row) => Number(row?.price) !== 1)
+    .map((row) => [String(row.date || '').slice(0, 10), norm(row).code, norm(row).type, Number(row.units)].join('|')));
+  const byKey = new Map(current.trades.map((t) => [t.k, t]));
+  let changed = 0;
+  for (const row of rows) {
+    if (!row || row.missing?.length) continue;
+    const { code, type } = norm(row);
+    const trade = {
+      date: String(row.date || '').slice(0, 10), time: String(row.time || ''), code, type,
+      units: Number(row.units), price: Number(row.price),
+      currency: row.currency === 'USD' ? 'USD' : row.currency === 'TRY' ? 'TRY' : '',
+      fee: Number(row.fee) || 0, withholdingTax: Number(row.withholdingTax) || 0, account,
+    };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trade.date) || trade.date < since || !code
+      || !(trade.units > 0) || !(trade.price > 0)) continue;
+    if (GENERIC_CRYPTO_CODES.has(code.toLocaleUpperCase('en-US')) || ['USDT', 'USDC'].includes(code)) continue;
+    if (isPhantomMidasFill({ ...trade, source: 'midas' }, siblings)) continue;
+    const k = row.sourceId ? `id:${row.sourceId}`
+      : [trade.date, trade.time, code, type, trade.units, trade.price].join('|');
+    const next = { k, ...trade };
+    if (JSON.stringify(byKey.get(k)) === JSON.stringify(next)) continue;
+    byKey.set(k, next);
+    changed += 1;
+  }
+  if (!changed) return 0;
+  state.scanRebuild = { ...current, trades: prunedScanTrades([...byKey.values()], current.windows) };
+  persist();
+  return changed;
+}
+
+/** Yeni taramanın pencerelerini ekler (aynı tarama ikinci kez eklenmez). */
+export function addScanWindows(key, windows) {
+  const list = (windows || []).filter((w) => w?.from && w?.to && (w.account === 'stock' || w.account === 'crypto'));
+  if (!key || !list.length) return false;
+  const current = scanRebuild();
+  if (current.windows.some((w) => w.key === key)) return false;
+  state.scanRebuild = {
+    ...current,
+    windows: [...current.windows, ...list.map((w) => ({ key, account: w.account, from: w.from, to: w.to }))],
+  };
+  persist();
+  return true;
+}
+
+/**
+ * Aradaki günlerin düzeltmesini yazar. totals: gün → düzeltilmemiş değere eklenecek tutar.
+ * Artık hiçbir pencerenin kapsamadığı gün (ör. reddedilen tarama) düzeltilmemiş değerine döner.
+ * Değer değiştiyse true döner.
+ */
+export function applyScanCorrections(totals) {
+  const current = scanRebuild();
+  const base = { ...current.base };
+  const written = { ...current.written };
+  const manual = { ...current.manual };
+  const history = { ...(state.valueHistory || {}) };
+  const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  let valuesChanged = false;
+  let trackingChanged = false;
+  for (const day of Object.keys(base)) {
+    if (has(totals || {}, day)) continue;
+    if (history[day] === written[day] && base[day] > 0 && history[day] !== base[day]) {
+      history[day] = base[day];
+      valuesChanged = true;
+    }
+    delete base[day];
+    delete written[day];
+    trackingChanged = true;
+  }
+  for (const [day, delta] of Object.entries(totals || {})) {
+    if (manual[day] || !Number.isFinite(delta)) continue;
+    const value = history[day];
+    if (!(value > 0)) {
+      if (has(base, day)) { delete base[day]; delete written[day]; trackingChanged = true; }
+      continue;
+    }
+    // Düzeltmeden sonra elle değiştirilen güne bir daha dokunulmaz.
+    if (has(written, day) && value !== written[day]) {
+      manual[day] = true;
+      delete base[day];
+      delete written[day];
+      trackingChanged = true;
+      continue;
+    }
+    if (!has(base, day)) { base[day] = value; trackingChanged = true; }
+    const next = Math.round((base[day] + delta) * 100) / 100;
+    if (!(next > 0)) continue;
+    if (next !== value) { history[day] = next; valuesChanged = true; }
+    if (written[day] !== next) { written[day] = next; trackingChanged = true; }
+  }
+  if (!valuesChanged && !trackingChanged) return false;
+  if (valuesChanged) state.valueHistory = history;
+  state.scanRebuild = { ...current, base, written, manual };
+  persist();
+  return valuesChanged;
 }
 
 export function removeCashflow(id) {
