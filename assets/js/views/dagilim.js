@@ -38,7 +38,9 @@ export function renderDagilim(ctx) {
     ...(currentMidasCryptoPositions() || []),
   ];
   // Tasfiyedeki fonlar (THF, TP2) dağılıma ve paylara katılmaz.
-  const measuredLive = addSiteMarketMetrics(liveRaw || []).filter((row) => !row.frozen);
+  const measuredAll = addSiteMarketMetrics(liveRaw || []);
+  const hasFrozen = measuredAll.some((row) => row.frozen);
+  const measuredLive = measuredAll.filter((row) => !row.frozen);
   const stockAccount = midasStockAccountValue(measuredLive.filter((row) => !row.midasCryptoSnapshot));
   const stockSummaryTotal = snapshot?.summarySource === 'midas-visible-v1'
     ? Number(snapshot.summary?.totalValue) || 0 : 0;
@@ -102,7 +104,7 @@ export function renderDagilim(ctx) {
           ? midasTotal
           : priced.reduce((sum, row) => sum + (row.pieValue || 0), 0), { compact: true }),
         centerBottom: cryptoSnapshotStale ? 'Kripto verisi eski'
-          : cryptoNotIncluded ? 'Kripto hariç' : 'Midas toplamı',
+          : cryptoNotIncluded ? 'Kripto hariç' : hasFrozen ? 'Tasfiyedeki fonlar hariç' : 'Midas toplamı',
       })),
       bistSlices.length ? toneCard({ ...SECTION_TONES.Hisse, title: 'BIST Hisseleri', sub: 'BIST hisselerinin kendi içindeki dağılımı' }, donutWithLegend(bistSlices, {
         centerTop: tl(bistRows.reduce((sum, row) => sum + (row.pieValue || 0), 0), { compact: true }),
