@@ -13,7 +13,7 @@ seedStorage('tefas-midas-import-v1', [
 
 const store = await import('../assets/js/store.js');
 const { buildPositions, riskSummary } = await import('../assets/js/portfolio.js');
-const { realReturn, cashflowCalendar, estimatedInflation, spreadMonthlyCpi } = await import('../assets/js/insights.js');
+const { realReturn, monthReturn, cashflowCalendar, estimatedInflation, spreadMonthlyCpi } = await import('../assets/js/insights.js');
 const { cashflowThreshold, unexplainedChange, applyDailyMarketTransactions, weeklyMarketGain } = await import('../assets/js/asset-groups.js');
 const { runDataChecks } = await import('../assets/js/verify.js');
 const assetGroups = await import('../assets/js/asset-groups.js');
@@ -98,6 +98,26 @@ test('Gerçek getiri: ilk günün para girişi getiriyi bozmaz, sonraki giriş k
   const real = realReturn(history, flows);
   near(assert, real.profit, 103020 - 100000 - 1000);
   near(assert, real.twr, ((101000 / 100000) * ((103020 - 1000) / 101000) - 1) * 100, 1e-9);
+});
+
+test('Ay getirisi: önceki ayın son kaydından başlar, aydaki para girişini kâr saymaz', () => {
+  const history = { '2026-10-30': 200, '2026-11-03': 210, '2026-11-14': 330, '2026-11-28': 363, '2026-12-01': 999 };
+  const flows = [{ date: '2026-11-10', amount: 100 }, { date: '2026-12-01', amount: 500 }];
+  const r = monthReturn(history, flows, '2026-11');
+  near(assert, r.pct, ((210 / 200) * ((330 - 100) / 210) * (363 / 330) - 1) * 100, 1e-9);
+  assert.equal(r.from, '2026-10-30');
+  assert.equal(r.to, '2026-11-28');
+  assert.equal(r.partial, false);
+});
+
+test('Ay getirisi: takip ay içinde başladıysa ilk kayıttan ölçülür, ilk günün girişi sayılmaz', () => {
+  const history = { '2026-11-03': 100000, '2026-11-04': 101000, '2026-11-05': 103020 };
+  const flows = [{ date: '2026-11-03', amount: 5000 }, { date: '2026-11-05', amount: 1000 }];
+  const r = monthReturn(history, flows, '2026-11');
+  near(assert, r.pct, realReturn(history, flows).twr, 1e-9);
+  assert.equal(r.partial, true);
+  assert.equal(monthReturn(history, flows, '2026-10'), null);
+  assert.equal(monthReturn({ '2026-11-03': 100 }, [], '2026-11'), null);
 });
 
 test('Takip başlangıcından önceki satışlar gerçekleşen kâra ve aylık akışa girmez', () => {

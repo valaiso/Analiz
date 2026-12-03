@@ -126,7 +126,7 @@ export function treemapCard(rows) {
     if (!width) return;
     const height = Math.max(260, Math.min(460, Math.round(width * 0.52)));
     box.style.height = `${height}px`;
-    const limit = mode === 'daily' ? 3 : 20;
+    const limit = mode === 'daily' ? 1 : 20;
     const valueOf = (row) => (row.frozen ? null : mode === 'daily' ? row.dailyPct : row.totalPct);
     const cells = [];
     for (const g of squarify(groupList.map((group) => ({ ...group })), 0, 0, width, height)) {

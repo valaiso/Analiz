@@ -4,7 +4,7 @@ import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, 
 import { DB, indexForDate } from '../data.js';
 import { lineChart, barChart } from '../charts.js';
 import { sliceLastDays } from '../portfolio.js';
-import { cashflowCalendar, realReturn, estimatedInflation } from '../insights.js';
+import { cashflowCalendar, realReturn, monthReturn, estimatedInflation } from '../insights.js';
 import { runDataChecks } from '../verify.js';
 import { fifoLots, fifoStopaj, lotsMatchUnits } from '../tax.js';
 import { isTurkishMarketClosed } from '../holidays.js';
@@ -56,8 +56,11 @@ function signedCurrency(value, currency = 'TRY') {
 // Özet bandındaki kutu: sayfa açılınca günlük kazanç; dokununca toplam kazanç (panel her
 // dakika yeniden çizilse de seçim korunur, sayfa yenilenince günlüğe döner).
 let heroShowsTotal = false;
+// Gerçek getiri kutusu: sayfa açılınca son açıklanan TÜFE ayının getirisi; dokununca tüm zamanlar.
+let heroShowsAllTimeReal = false;
 // Portföy grafiğinin seçimleri: site dakikada bir yeniden çizilince başa dönmesin.
-let savedChartRange = 'all';
+// Site açılınca son 1 hafta gösterilir; seçilen aralık oturum boyunca korunur.
+let savedChartRange = '1h';
 let savedChartMode = 'deger';
 // Para hareketi sorusunda seçilen gün: panel dakikada bir yeniden çizilince öneriye dönmesin.
 let pendingDateChoice = { key: null, date: null };
@@ -419,8 +422,6 @@ export function renderPanel(ctx) {
   rebuildScanGaps().then((changed) => { if (changed) ctx.refresh(); })
     .catch((error) => console.warn('Aradaki günler düzeltilemedi', error));
   const real = hasMidasTotal ? realReturn(valueHistory(), cashflows()) : null;
-  const realDividends = real ? dividends().filter((item) => item.date > real.startDate && item.date >= (trackingStart() || ''))
-    .reduce((sum, item) => sum + item.amount, 0) : 0;
 
   const txs = ctx.analysisTransactions || transactions();
   // Tahmini stopaj (bugün satılsa): aracı kurum gibi "ilk giren ilk çıkar" partileriyle.
@@ -502,10 +503,9 @@ export function renderPanel(ctx) {
   const totalGain = real && isNum(real.twr)
     ? { total: liveEnd - real.startValue - real.netFlows, totalPct: ((1 + real.twr / 100) * (liveEnd / real.endValue) - 1) * 100 }
     : { total: null, totalPct: null };
-  // Enflasyondan arındırılmış (reel) getiri: dönem başı ve son açıklanan TÜFE endeksine göre.
-  // Alt satır: son açıklanan aylık TÜFE ve ait olduğu ay (ör. 3 Kasım'da açıklanan "Ekim 2026 TÜFE %2,58").
+  // Son açıklanan aylık TÜFE ve ait olduğu ay (ör. 3 Aralık'ta açıklanan "Kasım 2026 TÜFE %1,11").
   // TÜFE serisi açıklandığı günden itibaren yeni değeri taşır; değerin ait olduğu ay, açıklandığı ayın bir öncesidir.
-  const realReturnText = () => {
+  const cpi = (() => {
     const values = (DB.benchmarks?.TUFE?.values || []).slice(0, indexForDate(todayInIstanbul()) + 1);
     const est = estimatedInflation(values, 0);
     let pub = todayInIstanbul();
@@ -514,30 +514,66 @@ export function renderPanel(ctx) {
     }
     const measured = new Date(`${pub.slice(0, 7)}-15T12:00:00Z`);
     measured.setUTCMonth(measured.getUTCMonth() - 1);
-    const monthName = new Intl.DateTimeFormat('tr-TR', { month: 'long', timeZone: 'UTC' }).format(measured);
-    const label = `${monthName.charAt(0).toLocaleUpperCase('tr')}${monthName.slice(1)} ${measured.getUTCFullYear()} TÜFE (son açıklanan)`;
-    return est ? `${label} %${est.monthly.toFixed(2).replace('.', ',')}` : `${label} —`;
-  };
-  const heroGainBox = () => {
-    const box = h('div', { class: 'hero-toggle', role: 'button', tabindex: '0', title: 'Dokun: günlük ⇄ toplam kazanç' });
-    const paint = () => {
-      const total = heroShowsTotal;
-      const amount = total ? (isNum(totalGain.totalPct) ? totalGain.total : null) : dailyAmount;
-      const share = total ? totalGain.totalPct : dailyPctValue;
-      box.replaceChildren(
-        h('span', {}, total ? 'Toplam kazanç' : 'Günlük kazanç', h('i', { class: 'hero-swap', 'aria-hidden': 'true' }, ' ⇄')),
-        h('strong', { class: heroTrend(amount) }, isNum(amount) ? tlSigned(amount) : '—'),
-        h('em', { class: heroTrend(share) }, isNum(share) ? pctSigned(share) : ''));
-      box.setAttribute('aria-label', total ? 'Toplam kazanç; dokununca günlük kazanç' : 'Günlük kazanç; dokununca toplam kazanç');
+    const name = new Intl.DateTimeFormat('tr-TR', { month: 'long', timeZone: 'UTC' }).format(measured);
+    const monthName = `${name.charAt(0).toLocaleUpperCase('tr')}${name.slice(1)}`;
+    const label = `${monthName} ${measured.getUTCFullYear()} TÜFE (son açıklanan)`;
+    return {
+      month: measured.toISOString().slice(0, 7),
+      monthName,
+      text: est ? `${label} %${est.monthly.toFixed(2).replace('.', ',')}` : `${label} —`,
     };
-    const flip = () => { heroShowsTotal = !heroShowsTotal; paint(); };
-    box.addEventListener('click', flip);
+  })();
+  // Gerçek getiri (para girişlerinden arındırılmış): normalde yanındaki TÜFE ile aynı ayın getirisi;
+  // yeni TÜFE açıklanınca o aya geçer. Tüm zamanlar görünümü "Toplam kazanç"taki yüzdeyle aynıdır.
+  const cpiMonthReturn = hasMidasTotal ? monthReturn(valueHistory(), cashflows(), cpi.month) : null;
+  const dividendSum = (from, to) => dividends()
+    .filter((item) => item.date > from && (!to || item.date <= to) && item.date >= (trackingStart() || ''))
+    .reduce((sum, item) => sum + item.amount, 0);
+  const withDividends = (text, amount) => `${text}${amount > 0 ? ` · ${tl(amount)} temettü dahil` : ''}`;
+  const cpiMonthNote = () => {
+    if (!cpiMonthReturn) return `${cpi.text} · ${cpi.monthName} için yeterli kayıt yok`;
+    return withDividends(
+      `${cpi.text}${cpiMonthReturn.partial ? ` · getiri ${short(cpiMonthReturn.from)} – ${short(cpiMonthReturn.to)}` : ''}`,
+      dividendSum(cpiMonthReturn.from, cpiMonthReturn.to));
+  };
+  const allTimeRealNote = () => (isNum(totalGain.totalPct)
+    ? withDividends(`${short(real.startDate)} – bugün · ${cpi.text}`, dividendSum(real.startDate))
+    : 'ikinci kayıt gününden itibaren');
+  const swapIcon = () => h('i', { class: 'hero-swap', 'aria-hidden': 'true' }, ' ⇄');
+  // Dokununca iki görünüm arasında geçen özet kutusu (klavyede Enter/Boşluk).
+  const heroToggle = (paint, flip) => {
+    const box = h('div', { class: 'hero-toggle', role: 'button', tabindex: '0' });
+    const toggle = () => { flip(); paint(box); };
+    box.addEventListener('click', toggle);
     box.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); flip(); }
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
     });
-    paint();
+    paint(box);
     return box;
   };
+  const heroGainBox = () => heroToggle((box) => {
+    const total = heroShowsTotal;
+    const amount = total ? (isNum(totalGain.totalPct) ? totalGain.total : null) : dailyAmount;
+    const share = total ? totalGain.totalPct : dailyPctValue;
+    box.replaceChildren(
+      h('span', {}, total ? 'Toplam kazanç' : 'Günlük kazanç', swapIcon()),
+      h('strong', { class: heroTrend(amount) }, isNum(amount) ? tlSigned(amount) : '—'),
+      h('em', { class: heroTrend(share) }, isNum(share) ? pctSigned(share) : ''));
+    box.title = 'Dokun: günlük ⇄ toplam kazanç';
+    box.setAttribute('aria-label', total ? 'Toplam kazanç; dokununca günlük kazanç' : 'Günlük kazanç; dokununca toplam kazanç');
+  }, () => { heroShowsTotal = !heroShowsTotal; });
+  const heroRealBox = () => heroToggle((box) => {
+    const allTime = heroShowsAllTimeReal;
+    const value = allTime ? totalGain.totalPct : cpiMonthReturn?.pct;
+    box.replaceChildren(
+      h('span', {}, `Gerçek getiri · ${allTime ? 'tüm zamanlar' : cpi.monthName}`, swapIcon()),
+      h('strong', { class: heroTrend(value) }, isNum(value) ? pctSigned(value) : '—'),
+      h('em', {}, allTime ? allTimeRealNote() : cpiMonthNote()));
+    box.title = `Dokun: ${cpi.monthName} ⇄ tüm zamanlar`;
+    box.setAttribute('aria-label', allTime
+      ? `Tüm zamanların gerçek getirisi; dokununca ${cpi.monthName} ayı`
+      : `${cpi.monthName} ayının gerçek getirisi; dokununca tüm zamanlar`);
+  }, () => { heroShowsAllTimeReal = !heroShowsAllTimeReal; });
   // Kurumsal özet bandı: toplam değer ve günlük kazanç.
   root.append(h('section', { class: 'hero' },
     h('div', {},
@@ -546,12 +582,7 @@ export function renderPanel(ctx) {
       h('p', {}, totalValueSub)),
     h('div', { class: 'hero-figures' },
       heroGainBox(),
-      h('div', {},
-        h('span', {}, 'Gerçek getiri'),
-        h('strong', { class: heroTrend(real?.twr) }, isNum(real?.twr) ? pctSigned(real.twr) : '—'),
-        h('em', {}, real && isNum(real.twr)
-          ? `${realReturnText()}${realDividends > 0 ? ` · ${tl(realDividends)} temettü dahil` : ''}`
-          : 'ikinci kayıt gününden itibaren')),
+      heroRealBox(),
       h('div', {},
         h('span', {}, 'Stopaj (tahmini)'),
         h('strong', {}, tl(stopajEstimate)),

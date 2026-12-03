@@ -450,6 +450,29 @@ export function realReturn(history, flows) {
 }
 
 /**
+ * Bir takvim ayının gerçek getirisi (%), aylık TÜFE ile aynı dönem karşılaştırılsın diye:
+ * önceki ayın son kayıtlı gününden ayın son kayıtlı gününe, para giriş/çıkışlarından arındırılmış
+ * (zaman ağırlıklı). Takip o ay başladıysa ilk kayıttan başlar (partial). Ayda kayıt yoksa null.
+ * @param month 'YYYY-AA'
+ * @returns {{ pct, from, to, partial } | null}
+ */
+export function monthReturn(history, flows, month) {
+  const dates = Object.keys(history || {}).filter((date) => Number(history[date]) > 0).sort();
+  const inMonth = dates.filter((date) => date.slice(0, 7) === month);
+  if (!inMonth.length) return null;
+  const before = dates.filter((date) => date < `${month}-01`).at(-1);
+  const span = before ? [before, ...inMonth] : inMonth;
+  if (span.length < 2) return null;
+  let growth = 1;
+  for (let i = 1; i < span.length; i += 1) {
+    const flow = (flows || []).filter((item) => item.date > span[i - 1] && item.date <= span[i])
+      .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    growth *= (history[span[i]] - flow) / history[span[i - 1]];
+  }
+  return { pct: (growth - 1) * 100, from: span[0], to: span.at(-1), partial: !before };
+}
+
+/**
  * TÜFE çizgisi için günlük seri: TÜFE ayda bir açıklanır (seri açıklama gününde basamak yapar).
  * Açıklanmamış ay için son açıklanan aylık oran güne yayılır: Kasım'da Ekim'in oranıyla, Aralık'ta
  * Kasım'ınkiyle gün gün yükselir. Bir ay dolunca (açıklama gecikirse) o oranda durur; yeni rakam
