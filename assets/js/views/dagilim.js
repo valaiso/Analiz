@@ -41,10 +41,14 @@ export function renderDagilim(ctx) {
   const measuredAll = addSiteMarketMetrics(liveRaw || []);
   const hasFrozen = measuredAll.some((row) => row.frozen);
   const measuredLive = measuredAll.filter((row) => !row.frozen);
-  const stockAccount = midasStockAccountValue(measuredLive.filter((row) => !row.midasCryptoSnapshot));
+  // Nakit (Midas toplamı − pozisyonlar) bütün pozisyonlarla hesaplanmalı: tasfiyedekiler listeden
+  // önce çıkarılırsa değerleri nakit sanılır (ve bu yanlış nakit tarama kaydına yazılabilir).
+  const stockAccount = midasStockAccountValue(measuredAll.filter((row) => !row.midasCryptoSnapshot));
+  const frozenValue = measuredAll.filter((row) => row.frozen && isNum(row.marketValueTRY))
+    .reduce((sum, row) => sum + row.marketValueTRY, 0);
   const stockSummaryTotal = snapshot?.summarySource === 'midas-visible-v1'
     ? Number(snapshot.summary?.totalValue) || 0 : 0;
-  const stockTotal = stockPositionsCaptured ? stockAccount.total : stockSummaryTotal;
+  const stockTotal = (stockPositionsCaptured ? stockAccount.total : stockSummaryTotal) - frozenValue;
   const cryptoTotal = measuredLive.filter((row) => row.midasCryptoSnapshot)
     .reduce((sum, row) => sum + (row.marketValueTRY || 0), 0);
   const midasTotal = stockTotal + cryptoTotal;
