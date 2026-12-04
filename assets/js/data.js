@@ -117,7 +117,11 @@ export function addLocalMarketAssets(assets) {
   const current = new Map(readLocalAssets().map((asset) => [asset.code, asset]));
   let added = 0;
   for (const asset of assets || []) {
-    if (!asset?.code || !Array.isArray(asset.prices) || (!asset.partial && asset.prices.length < 20)) continue;
+    // Alış tarihi belliyse (yeni alınmış hisse) kısa geçmiş de geçerlidir: okuyucu fiyatı alıştan bir hafta
+    // önceden başlatır. Eskiden 20 gün şartı aranıyordu; yeni alınan hissenin işlemleri bu yüzden ilk ~20
+    // işlem günü hiç aktarılamıyordu (ISCTR, Aralık 2026). Alış tarihi yoksa 20 gün şartı sürer.
+    const hasStart = /^\d{4}-\d{2}-\d{2}/.test(String(asset?.startDate || ''));
+    if (!asset?.code || !Array.isArray(asset.prices) || (!asset.partial && !hasStart && asset.prices.length < 20)) continue;
     const code = String(asset.code).trim().toLocaleUpperCase('tr');
     const existingMeta = DB.byCode.get(code);
     if (existingMeta && !existingMeta.localMarketData) continue;

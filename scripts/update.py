@@ -304,12 +304,53 @@ def fill_missing_closes(symbol: str, price_map: dict[str, float], calendar: list
     return filled
 
 
-def process_extra_assets(hist_dir: Path, calendar: list[str], index_of: dict[str, int]) -> list[dict]:
+def extra_instruments(held: list[dict], base: dict[str, dict], skip_codes: set[str]) -> dict[str, dict]:
+    """Sabit listeye hesaptaki açık hisse/ETF kodlarını ekler (held_symbols.py çıktısı).
+
+    TEFAS fonları (skip_codes) ve listede zaten olanlar eklenmez. TL kodlar BIST hissesi (KOD.IS),
+    dolar kodlar ABD ETF'i sayılır. Böylece yeni alınan bir hisse kod değişikliği gerekmeden tanınır.
+    """
+    merged = dict(base)
+    for row in held or []:
+        code = str((row or {}).get("code") or "").strip().upper()
+        if not code or code in merged or code in skip_codes:
+            continue
+        if str(row.get("currency") or "").upper() == "USD":
+            merged[code] = {"symbol": code, "title": code, "type": "US_ETF", "cat": "Yabancı ETF", "held": True}
+        else:
+            merged[code] = {"symbol": f"{code}.IS", "title": code, "type": "HISSE", "cat": "Hisse Senedi", "held": True}
+    return merged
+
+
+def _held_symbols() -> list[dict]:
+    path = Path(os.environ.get("HELD_SYMBOLS_FILE", "held_symbols.json"))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        return value if isinstance(value, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def process_extra_assets(hist_dir: Path, calendar: list[str], index_of: dict[str, int],
+                         skip_codes: set[str] | None = None) -> list[dict]:
     """Ekstra BIST/ETF enstrümanlarını yfinance ile çeker ve funds.json formatına getirir."""
     print("\n[ekstra] BIST Hisseleri ve ABD ETF'leri yfinance ile çekiliyor...", flush=True)
     extra_funds = []
-    
-    for code, info in EKSTRA_ENSTRUMANLAR.items():
+    instruments = extra_instruments(_held_symbols(), EKSTRA_ENSTRUMANLAR, set(skip_codes or ()))
+    held_count = sum(1 for info in instruments.values() if info.get("held"))
+    if held_count:
+        # Depo herkese açık: hangi kodların hesaptan geldiği yazılmaz, yalnızca sayısı.
+        print(f"  [ekstra] hesaptaki {held_count} kod listeye eklendi", flush=True)
+
+    for code, info in instruments.items():
+        if info.get("held"):
+            # Unvan yfinance'tan; alınamazsa kod kalır.
+            try:
+                name = yf.Ticker(info["symbol"]).info.get("longName")
+                if name:
+                    info = {**info, "title": str(name)}
+            except Exception:  # noqa: BLE001
+                pass
         try:
             hist = yf.Ticker(info["symbol"]).history(period="3y")
             if hist.empty:
@@ -329,7 +370,8 @@ def process_extra_assets(hist_dir: Path, calendar: list[str], index_of: dict[str
                     price_map[day_iso] = round(close, 4)
             filled =fill_missing_closes(info["symbol"], price_map, calendar)
             if filled:
-                print(f"  [ekstra] {code}: boş kapanış gün içi son fiyatla dolduruldu: {', '.join(filled)}", flush=True)
+                label = "hesaptaki bir kod" if info.get("held") else code
+                print(f"  [ekstra] {label}: boş kapanış gün içi son fiyatla dolduruldu: {', '.join(filled)}", flush=True)
             matching_days = [d for d in calendar if d in price_map]
             if not matching_days:
                 continue
@@ -349,9 +391,10 @@ def process_extra_assets(hist_dir: Path, calendar: list[str], index_of: dict[str
                 "chg": _pct(last_p, prev_p), "ret": {}, "vol": None, "mdd": None,
                 "size": 0, "inv": 0, "alloc": {}, "i0": i0, "n": len(series)
             })
-            print(f"  [ekstra] {code} ({info['title']}) eklendi.", flush=True)
+            if not info.get("held"):
+                print(f"  [ekstra] {code} ({info['title']}) eklendi.", flush=True)
         except Exception as e:
-            print(f"  [ekstra] {code} hatası: {e}", flush=True)
+            print(f"  [ekstra] {'hesaptaki bir kod' if info.get('held') else code} hatası: {type(e).__name__ if info.get('held') else e}", flush=True)
             
     return extra_funds
 
@@ -414,7 +457,7 @@ def build_site(conn: sqlite3.Connection, out_dir: Path, years: int) -> dict:
         })
 
     # Ekstra Hisse ve ETF'leri sürece dahil et
-    funds_out.extend(process_extra_assets(hist_dir, calendar, index_of))
+    funds_out.extend(process_extra_assets(hist_dir, calendar, index_of, set(meta)))
     add_category_percentiles(funds_out)
 
     _write_json(data_dir / "funds.json", funds_out)

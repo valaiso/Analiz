@@ -151,6 +151,16 @@ jobs:
           python -c "import json,pathlib; [json.loads(pathlib.Path(p).read_text(encoding='utf-8')) for p in pathlib.Path('.').glob('*.json')]"
           echo "$(ls /tmp/esm/*.mjs | wc -l) JS modülü ve JSON dosyaları geçerli"
 
+      # Hesaptaki açık hisse/ETF kodları (yeni alınan hisse kendiliğinden tanınsın diye). Anahtar yalnızca
+      # bu adıma verilir; derleme adımı görmez. Çıktıya kod ya da tutar yazılmaz (depo herkese açık).
+      - name: Hesaptaki hisse kodlarını oku
+        continue-on-error: true
+        env:
+          SUPABASE_URL: https://jqmfvinbzgqyitqquzdc.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PYTHONIOENCODING: utf-8
+        run: python scripts/held_symbols.py held_symbols.json
+
       - name: TEFAS verisini güncelle ve siteyi üret
         env:
           TEFAS_YEARS: ${{ github.event.inputs.years || '3' }}
