@@ -67,8 +67,18 @@ export function positionTile(r, { type, valuesOk = true, accent } = {}) {
         sub: !r.frozen && isNum(r.totalPct) ? pctSigned(r.totalPct) : null },
     ],
     foot: [`${fmtUnits(r.units)} adet`,
-      `${moneyByCurrency(r.price, r.currency)}${isNum(r.avgCost) ? ` · ort. ${moneyByCurrency(r.avgCost, r.currency)}` : ''}`],
+      `${moneyByCurrency(r.price, r.currency)}${isNum(r.avgCost) ? ` · ort. ${moneyByCurrency(r.avgCost, r.currency)}` : ''}`,
+      fund ? feeText(r.code) : ''].filter(Boolean),
   });
+}
+
+const pctTr = (value, digits) => `%${value.toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+/** Fonun yönetim ücreti (yıllık), kategorisinin ortancası ve stopaj oranı; veri yoksa boş. */
+export function feeText(code) {
+  const meta = DB.byCode.get(code) || {};
+  if (!isNum(meta.fee)) return '';
+  return `Ücret ${pctTr(meta.fee, 2)}/yıl${isNum(meta.feeCat) ? ` (kategori ${pctTr(meta.feeCat, 2)})` : ''}`
+    + `${isNum(meta.st) ? ` · stopaj ${pctTr(meta.st, 1)}` : ''}`;
 }
 
 // Fon türü renkleri (TEFAS Quant paleti); dağılım çubuğu ve kutucuk üst çizgisi aynı rengi taşır.

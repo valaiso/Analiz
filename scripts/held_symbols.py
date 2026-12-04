@@ -7,8 +7,12 @@ Güvenlik: Supabase anahtarı yalnızca bu küçük adıma verilir (derleme adı
 Depo herkese açık olduğu için Actions çıktısına kod ya da tutar yazılmaz; yalnızca sayı.
 Hata olursa boş liste yazılır, derleme durmaz.
 
+Fiyat geçmişi yalnızca alış tarihinden itibaren tutulur (depolama küçük kalsın): alış tarihi Midas
+okumasının hesaba kaydettiği fiyat havuzundan (marketAssets[].startDate), yoksa taramalar arası işlem
+kaydındaki ilk alıştan (scanRebuild.trades), o da yoksa takip başlangıcından.
+
 Ortam: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Çıktı: held_symbols.json
-  [{"code": "ISCTR", "currency": "TRY"}, {"code": "SPY", "currency": "USD"}]
+  [{"code": "ISCTR", "currency": "TRY", "start": "2026-12-02"}, {"code": "SPY", "currency": "USD", "start": null}]
 """
 from __future__ import annotations
 
@@ -22,20 +26,36 @@ import urllib.request
 
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "held_symbols.json")
 CODE = re.compile(r"^[A-Z0-9]{2,10}$")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def held_from_states(states: list[dict]) -> list[dict]:
     """Bütün hesapların Midas pozisyonlarından tekil (kod, para birimi) listesi; kripto hariç."""
-    found: dict[str, str] = {}
+    found: dict[str, dict] = {}
     for row in states or []:
-        cloud = ((row or {}).get("state_json") or {}).get("midasPositionsCloud") or {}
+        state = (row or {}).get("state_json") or {}
+        cloud = state.get("midasPositionsCloud") or {}
+        starts = {str(a.get("code") or "").strip().upper(): str(a.get("startDate") or "")[:10]
+                  for a in state.get("marketAssets") or [] if isinstance(a, dict)}
+        # Taramalar arasındaki işlemlerden her kodun ilk alışı (yeni alınmış hisse için).
+        for trade in ((state.get("scanRebuild") or {}).get("trades") or []):
+            code = str((trade or {}).get("code") or "").strip().upper()
+            date = str((trade or {}).get("date") or "")[:10]
+            if trade.get("type") == "AL" and DATE.match(date) and DATE.match(starts.get(code) or "") is None:
+                first = starts.get(f"~{code}")
+                starts[f"~{code}"] = date if not first or date < first else first
+        fallback = str((state.get("settings") or {}).get("trackingStart") or "")[:10]
         for position in cloud.get("positions") or []:
             code = str(position.get("code") or "").strip().upper()
             if not CODE.match(code) or not float(position.get("units") or 0) > 0:
                 continue
             currency = "USD" if str(position.get("currency") or "").upper() == "USD" else "TRY"
-            found.setdefault(code, currency)
-    return [{"code": code, "currency": currency} for code, currency in sorted(found.items())]
+            start = next((d for d in (starts.get(code), starts.get(f"~{code}"), fallback) if DATE.match(d or "")), None)
+            previous = found.get(code)
+            # Birden çok hesapta aynı kod: en erken alış tarihi geçerli.
+            if previous is None or (start and (previous["start"] is None or start < previous["start"])):
+                found[code] = {"code": code, "currency": currency, "start": start}
+    return [found[code] for code in sorted(found)]
 
 
 def main() -> int:

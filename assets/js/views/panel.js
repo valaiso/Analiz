@@ -521,6 +521,7 @@ export function renderPanel(ctx) {
       month: measured.toISOString().slice(0, 7),
       monthName,
       text: est ? `${label} %${est.monthly.toFixed(2).replace('.', ',')}` : `${label} —`,
+      shortText: est ? `TÜFE %${est.monthly.toFixed(2).replace('.', ',')}` : 'TÜFE —',
     };
   })();
   // Gerçek getiri (para girişlerinden arındırılmış): normalde yanındaki TÜFE ile aynı ayın getirisi;
@@ -530,14 +531,23 @@ export function renderPanel(ctx) {
     .filter((item) => item.date > from && (!to || item.date <= to) && item.date >= (trackingStart() || ''))
     .reduce((sum, item) => sum + item.amount, 0);
   const withDividends = (text, amount) => `${text}${amount > 0 ? ` · ${tl(amount)} temettü dahil` : ''}`;
+  // Telefonda kutular dar: aynı not kısa haliyle (ör. "TÜFE %1,11 · 3–30 Kas") gösterilir.
+  const dayRange = (from, to) => {
+    if (from.slice(0, 7) !== to.slice(0, 7)) return `${short(from)} – ${short(to)}`;
+    return `${Number(from.slice(8, 10))}–${short(to).replace(/^0/, '')}`;
+  };
+  const twoNotes = (longText, shortText) => [
+    h('small', { class: 'note-long' }, longText), h('small', { class: 'note-short' }, shortText)];
   const cpiMonthNote = () => {
-    if (!cpiMonthReturn) return `${cpi.text} · ${cpi.monthName} için yeterli kayıt yok`;
-    return withDividends(
+    if (!cpiMonthReturn) return twoNotes(`${cpi.text} · ${cpi.monthName} için yeterli kayıt yok`, `${cpi.shortText} · kayıt yok`);
+    return twoNotes(withDividends(
       `${cpi.text}${cpiMonthReturn.partial ? ` · getiri ${short(cpiMonthReturn.from)} – ${short(cpiMonthReturn.to)}` : ''}`,
-      dividendSum(cpiMonthReturn.from, cpiMonthReturn.to));
+      dividendSum(cpiMonthReturn.from, cpiMonthReturn.to)),
+    `${cpi.shortText}${cpiMonthReturn.partial ? ` · ${dayRange(cpiMonthReturn.from, cpiMonthReturn.to)}` : ''}`);
   };
   const allTimeRealNote = () => (isNum(totalGain.totalPct)
-    ? withDividends(`${short(real.startDate)} – bugün · ${cpi.text}`, dividendSum(real.startDate))
+    ? twoNotes(withDividends(`${short(real.startDate)} – bugün · ${cpi.text}`, dividendSum(real.startDate)),
+      `${short(real.startDate).replace(/^0/, '')}’den beri · ${cpi.shortText}`)
     : 'ikinci kayıt gününden itibaren');
   const swapIcon = () => h('i', { class: 'hero-swap', 'aria-hidden': 'true' }, ' ⇄');
   // Dokununca iki görünüm arasında geçen özet kutusu (klavyede Enter/Boşluk).
@@ -568,7 +578,7 @@ export function renderPanel(ctx) {
     box.replaceChildren(
       h('span', {}, `Gerçek getiri · ${allTime ? 'tüm zamanlar' : cpi.monthName}`, swapIcon()),
       h('strong', { class: heroTrend(value) }, isNum(value) ? pctSigned(value) : '—'),
-      h('em', {}, allTime ? allTimeRealNote() : cpiMonthNote()));
+      h('em', {}, ...[allTime ? allTimeRealNote() : cpiMonthNote()].flat()));
     box.title = `Dokun: ${cpi.monthName} ⇄ tüm zamanlar`;
     box.setAttribute('aria-label', allTime
       ? `Tüm zamanların gerçek getirisi; dokununca ${cpi.monthName} ayı`
@@ -579,6 +589,10 @@ export function renderPanel(ctx) {
     h('div', {},
       h('span', { class: 'hero-eyebrow' }, `PORTFÖY ÖZETİ${snapshotTime ? ` · MİDAS ${snapshotTime}` : ''}`),
       h('h2', {}, totalValueText),
+      // Üstteki Midas toplamı tasfiyedekileri içerir; getiri ve kazanç bu rakam üzerinden hesaplanır.
+      hasMidasTotal && frozenValue > 0.5 ? h('div', { class: 'hero-calc' },
+        h('span', {}, 'Hesaplanan'), h('strong', {}, tl(calcTotal)),
+        h('em', {}, 'tasfiyedekiler hariç · getiri ve kazanç bunun üzerinden')) : null,
       h('p', {}, totalValueSub)),
     h('div', { class: 'hero-figures' },
       heroGainBox(),
@@ -894,9 +908,13 @@ export function renderPanel(ctx) {
     }, kutu);
     if (!sonAylar.length) kutu.append(h('p', { class: 'dim', style: 'margin:0' }, 'Hesaba para yatırdığında ya da çektiğinde aylar burada görünecek. Fon alım-satımı buraya girmez.'));
     else barChart(kutu, {
-      items: sonAylar.map((m) => ({ label: m.month.slice(2), value: m.amount })),
+      items: sonAylar.map((m) => ({
+        label: new Intl.DateTimeFormat('tr-TR', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+          .format(new Date(`${m.month}-15T12:00:00Z`)),
+        value: m.amount,
+      })),
       format: (v) => tlSigned(v),
-      labelWidth: 52,
+      labelWidth: 70,
     });
   }
   if (nakitSection) root.append(h('div', { class: 'grid grid-2' }, stopajSection, nakitSection));

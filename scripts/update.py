@@ -10,8 +10,10 @@ import math
 import os
 import shutil
 import sqlite3
+import statistics
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import yfinance as yf
@@ -304,6 +306,62 @@ def fill_missing_closes(symbol: str, price_map: dict[str, float], calendar: list
     return filled
 
 
+TQ_FUNDS_URL = os.environ.get("TQ_FUNDS_URL", "https://valaiso.github.io/tefas-quant/data/funds.json")
+
+
+def fee_table_from_tq(rows: list) -> dict[str, dict]:
+    """TEFAS Quant'ın funds.json'undan {kod: {fee, st}} (yönetim ücreti yıllık %, stopaj %)."""
+    table: dict[str, dict] = {}
+    for row in rows or []:
+        code = str((row or {}).get("c") or "").strip().upper()
+        if not code:
+            continue
+        fee, st = row.get("fee"), row.get("st")
+        entry = {}
+        if isinstance(fee, (int, float)) and math.isfinite(fee) and fee > 0:
+            entry["fee"] = round(float(fee), 2)
+        if isinstance(st, (int, float)) and math.isfinite(st) and st >= 0:
+            entry["st"] = round(float(st), 1)
+        if entry:
+            table[code] = entry
+    return table
+
+
+def attach_fees(funds_out: list[dict], table: dict[str, dict]) -> int:
+    """Fonlara yönetim ücreti, stopaj ve kendi kategorisinin ortanca ücretini ekler. Eklenen fon sayısı."""
+    by_cat: dict[str, list[float]] = {}
+    for fund in funds_out:
+        fee = (table.get(fund.get("code")) or {}).get("fee")
+        if fee:
+            by_cat.setdefault(fund.get("cat") or "", []).append(fee)
+    median = {cat: statistics.median(v) for cat, v in by_cat.items() if len(v) >= 5}
+    added = 0
+    for fund in funds_out:
+        entry = table.get(fund.get("code"))
+        if not entry:
+            continue
+        fund.update(entry)
+        if "fee" in entry and fund.get("cat") in median:
+            fund["feeCat"] = round(median[fund["cat"]], 2)
+        added += 1
+    return added
+
+
+def load_fee_table(conn: sqlite3.Connection) -> tuple[dict[str, dict], str]:
+    """Ücret/stopaj tablosu: TEFAS Quant'tan (haftalık FVT verisi); alınamazsa son başarılı kopya."""
+    try:
+        request = urllib.request.Request(TQ_FUNDS_URL, headers={"User-Agent": "analiz-build/1.0"})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            table = fee_table_from_tq(json.loads(response.read().decode("utf-8")))
+        if len(table) >= 100:
+            meta_set(conn, "fee_table", json.dumps(table, separators=(",", ":")))
+            return table, "TEFAS Quant"
+    except Exception as error:  # noqa: BLE001 - ücret bilgisi yoksa derleme sürer
+        print(f"[ücret] TEFAS Quant verisi alınamadı ({type(error).__name__})", flush=True)
+    cached = meta_get(conn, "fee_table")
+    return (json.loads(cached), "önceki kopya") if cached else ({}, "yok")
+
+
 def extra_instruments(held: list[dict], base: dict[str, dict], skip_codes: set[str]) -> dict[str, dict]:
     """Sabit listeye hesaptaki açık hisse/ETF kodlarını ekler (held_symbols.py çıktısı).
 
@@ -315,10 +373,11 @@ def extra_instruments(held: list[dict], base: dict[str, dict], skip_codes: set[s
         code = str((row or {}).get("code") or "").strip().upper()
         if not code or code in merged or code in skip_codes:
             continue
+        start = str(row.get("start") or "")[:10] or None
         if str(row.get("currency") or "").upper() == "USD":
-            merged[code] = {"symbol": code, "title": code, "type": "US_ETF", "cat": "Yabancı ETF", "held": True}
+            merged[code] = {"symbol": code, "title": code, "type": "US_ETF", "cat": "Yabancı ETF", "held": True, "start": start}
         else:
-            merged[code] = {"symbol": f"{code}.IS", "title": code, "type": "HISSE", "cat": "Hisse Senedi", "held": True}
+            merged[code] = {"symbol": f"{code}.IS", "title": code, "type": "HISSE", "cat": "Hisse Senedi", "held": True, "start": start}
     return merged
 
 
@@ -352,7 +411,12 @@ def process_extra_assets(hist_dir: Path, calendar: list[str], index_of: dict[str
             except Exception:  # noqa: BLE001
                 pass
         try:
-            hist = yf.Ticker(info["symbol"]).history(period="3y")
+            if info.get("start"):
+                # Hesaptaki hisse: yalnızca alıştan bir hafta öncesinden itibaren (ilk günün değişimi için).
+                since = dt.date.fromisoformat(info["start"]) - dt.timedelta(days=7)
+                hist = yf.Ticker(info["symbol"]).history(start=since.isoformat())
+            else:
+                hist = yf.Ticker(info["symbol"]).history(period="3y")
             if hist.empty:
                 continue
             
@@ -459,6 +523,9 @@ def build_site(conn: sqlite3.Connection, out_dir: Path, years: int) -> dict:
     # Ekstra Hisse ve ETF'leri sürece dahil et
     funds_out.extend(process_extra_assets(hist_dir, calendar, index_of, set(meta)))
     add_category_percentiles(funds_out)
+    # Yönetim ücreti ve stopaj (Fintables benzeri fon kartı için); kaynak TEFAS Quant'ın haftalık FVT verisi.
+    fee_table, fee_source = load_fee_table(conn)
+    print(f"[ücret] {attach_fees(funds_out, fee_table)} fona yönetim ücreti ve stopaj eklendi (kaynak: {fee_source})", flush=True)
 
     _write_json(data_dir / "funds.json", funds_out)
     _write_json(data_dir / "calendar.json", calendar)

@@ -242,7 +242,9 @@ tbody tr:hover { background: var(--surface-2); }
 tbody td { font-variant-numeric: tabular-nums; }
 
 /* Dönemsel getiriler: satırlarda dönemler, sütunlarda portföy ve kıyaslar */
-.ret-table th, .ret-table td { text-align: left; padding: 9px 8px; }
+.ret-table th, .ret-table td { text-align: right; padding: 9px 8px; }
+.ret-table th.ret-metric, .ret-table td.ret-metric, .ret-table tr.ret-sec td { text-align: left; }
+.ret-table thead th:not(.ret-metric) .ret-mark { margin-left: auto; }
 .ret-table thead th { text-transform: none; letter-spacing: 0; font-size: .8rem; color: var(--text); vertical-align: bottom; border-bottom: 2px solid var(--col, var(--border)); padding-top: 12px; }
 .ret-table thead th.ret-metric { color: var(--text-dim); font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; border-bottom-color: var(--border); }
 .ret-mark { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; margin-bottom: 6px; font-size: .68rem; font-weight: 800; color: var(--col); background: color-mix(in srgb, var(--col) 20%, transparent); }
@@ -480,6 +482,12 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
 .hero-figures strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-figures em { font-style: normal; font-size: .8rem; color: rgba(255,255,255,.78); font-variant-numeric: tabular-nums; }
 .hero-figures .hero-note { grid-column: 1 / -1; font-size: .74rem; color: rgba(255,255,255,.7); }
+.hero-figures em small { font-size: inherit; }
+.hero-figures em .note-short { display: none; }
+.hero-calc { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: -2px 0 8px; }
+.hero-calc span { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: rgba(255,255,255,.75); }
+.hero-calc strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.hero-calc em { font-style: normal; font-size: .78rem; color: rgba(255,255,255,.72); }
 .hero .hero-up { color: #7ef0b0; }
 .hero .hero-down { color: #ffa3a8; }
 @media (max-width: 1100px) { .hero { grid-template-columns: 1fr; } }
@@ -491,6 +499,14 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
   .hero-figures span { font-size: .58rem; }
   .hero-figures strong { font-size: .98rem; }
   .hero-figures em { font-size: .7rem; }
+  /* 2 + 1 düzen: iki kazanç kutusu yan yana, stopaj altta tam genişlik; notlar kısa. */
+  .hero-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero-figures > div:nth-child(3) { grid-column: 1 / -1; grid-template-columns: auto auto 1fr; align-items: baseline; column-gap: 10px; }
+  .hero-figures span { font-size: .62rem; }
+  .hero-figures strong { font-size: 1.1rem; }
+  .hero-figures em .note-long { display: none; }
+  .hero-figures em .note-short { display: inline; }
+  .hero-calc strong { font-size: 1.15rem; }
 }
 
 /* --------------------------------------------------------- aylık rapor (A4) */

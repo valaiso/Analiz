@@ -162,6 +162,14 @@ export async function showFundDetail(code, ctx) {
         h('tr', {}, h('td', {}, 'Portföy Büyüklüğü'), h('td', {}, bigTL(fund.size))),
         h('tr', {}, h('td', {}, 'Yatırımcı Sayısı'), h('td', {},
           isNum(fund.inv) ? new Intl.NumberFormat('tr-TR').format(fund.inv) : '—')),
+        // Yönetim ücreti ve stopaj: TEFAS Quant'ın haftalık FVT verisinden (veri güncellemesinde eklenir).
+        isNum(fund.fee) ? h('tr', {}, h('td', {}, 'Yönetim Ücreti (yıllık)'), h('td', {},
+          `%${num(fund.fee, 2)}`,
+          isNum(fund.feeCat) ? h('span', {
+            class: `pill${fund.fee > fund.feeCat * 1.25 ? ' down' : fund.fee < fund.feeCat * 0.8 ? ' up' : ''}`,
+            style: 'margin-left:6px', title: 'Aynı kategorideki fonların ortanca yönetim ücreti',
+          }, `kategori ortancası %${num(fund.feeCat, 2)}`) : null)) : null,
+        isNum(fund.st) ? h('tr', {}, h('td', {}, 'Stopaj'), h('td', {}, `%${num(fund.st, 1)}`)) : null,
         h('tr', {}, h('td', {}, 'TEFAS Sayfası'), h('td', {},
           h('a', {
             href: `https://www.tefas.gov.tr/FonAnaliz.aspx?FonKod=${encodeURIComponent(fund.code)}`,
