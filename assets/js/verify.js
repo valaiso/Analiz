@@ -5,6 +5,10 @@
 import { DB, cachedHistory, exactPriceAtIndex, indexForDate, lastIndex, usdTryAtIndex } from './data.js';
 import { isTurkishMarketClosed } from './holidays.js';
 
+/** TEFAS'ta fiyatlanan fon mu? (yatırım, emeklilik ve borsa yatırım fonları; hisse ve ABD ETF'i değil) */
+export const isTefasFund = (row) => ['YAT', 'EMK', 'BYF'].includes(
+  String(DB.byCode.get(row?.code)?.kind || row?.kind || '').toUpperCase());
+
 const tl = (value) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 2 }).format(value);
 const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
 
@@ -100,12 +104,13 @@ export function runDataChecks(input) {
     return tefasLast && row.quoteDate < tefasLast && tradingDaysBetween(row.quoteDate, tefasLast).length >= 1;
   });
   // Fonların hepsi aynı TEFAS fiyat gününden mi? (farklıysa günlük kazanç farklı günleri karıştırır)
-  const fundDays = [...new Set(live.filter((row) => !row.frozen && row.currency !== 'USD' && !row.midasCryptoSnapshot && row.quoteDate)
-    .map((row) => row.quoteDate))].sort();
+  // Yalnızca TEFAS fonları: BIST hisseleri borsa kapanışıyla gelir, sabah TEFAS'tan bir gün geride olmaları normaldir.
+  const fundRows = live.filter((row) => !row.frozen && row.quoteDate && isTefasFund(row));
+  const fundDays = [...new Set(fundRows.map((row) => row.quoteDate))].sort();
   if (fundDays.length) {
     add(fundDays.length > 1 ? 'warn' : 'ok', 'Fonlar aynı fiyat gününde',
       fundDays.length > 1
-        ? `Fonlar farklı günlerin fiyatıyla hesaplanıyor (${live.filter((r) => !r.frozen && r.currency !== 'USD' && r.quoteDate)
+        ? `Fonlar farklı günlerin fiyatıyla hesaplanıyor (${fundRows
           .map((r) => `${r.code} ${r.quoteDate}`).join(', ')}); günlük kazanç farklı günleri karıştırıyor olabilir.`
         : `Bütün fonlar ${fundDays[0]} TEFAS fiyatıyla hesaplanıyor.`);
   }

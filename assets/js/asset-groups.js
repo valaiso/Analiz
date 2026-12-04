@@ -642,6 +642,22 @@ export function addSiteMarketMetrics(positions) {
   });
 }
 
+/**
+ * Borsanın normal seansı şu an açık mı (borsanın yerel saatine göre)? New York 09:30–16:00,
+ * İstanbul 10:00–18:10 (kapanış seansı dahil); hafta sonu ve Türkiye tatilleri kapalı.
+ */
+export function regularSessionOpenNow(timezone, now = Date.now()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(now)).map((part) => [part.type, part.value]));
+  if (parts.weekday === 'Sat' || parts.weekday === 'Sun') return false;
+  const minutes = Number(parts.hour) * 60 + Number(parts.minute);
+  if (timezone === 'America/New_York') return minutes >= 570 && minutes < 960;
+  if (isTurkishMarketClosed(`${parts.year}-${parts.month}-${parts.day}`)) return false;
+  return minutes >= 600 && minutes < 1090;
+}
+
 function computeSiteMarketMetrics(positions) {
   const liveQuotes = getMidasAccountSnapshot()?.liveQuotes || {};
   return (positions || []).map((position) => {
@@ -726,7 +742,14 @@ function computeSiteMarketMetrics(positions) {
     const quoteTimestamp = Number(liveQuote?.timestamp);
     const quoteAgeMinutes = Number.isFinite(quoteTimestamp)
       ? Math.max(0, Math.ceil((Date.now() - quoteTimestamp) / 60_000)) : null;
-    const marketSessionOpenNow = liveQuote?.isRegularSessionNow === true;
+    // "Seans açık" bilgisi kotasyonun alındığı ana aittir. Kotasyon 30 dakikadan eskiyse (ör. akşam
+    // alınan ABD ETF fiyatı, sabah bakıldığında) şimdiki saatle yeniden hesaplanır; yoksa borsa kapalıyken
+    // ETF'ler "kotasyon 632 dk eski" diye günlük hesaptan düşüyordu.
+    const sessionTimezone = liveQuote?.exchangeTimezoneName
+      || (['US_ETF', 'US_STOCK'].includes(kind) ? 'America/New_York' : 'Europe/Istanbul');
+    const marketSessionOpenNow = !liveQuote ? false
+      : quoteAgeMinutes !== null && quoteAgeMinutes <= 30 ? liveQuote.isRegularSessionNow === true
+        : regularSessionOpenNow(sessionTimezone);
     const useQuotePrice = hasLiveQuote && liveQuote.isRegularSessionBar !== false
       && marketSessionOpenNow && quoteAgeMinutes !== null && quoteAgeMinutes <= 30;
     // Use a fresh in-session quote when available; otherwise keep the price

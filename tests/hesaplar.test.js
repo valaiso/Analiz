@@ -154,11 +154,21 @@ test('Veri kontrolü: özet bandı kartların toplamından saparsa hata verir', 
 
 test('Veri kontrolü: fonlar farklı fiyat günlerindeyse uyarır', () => {
   const rows = [
-    { code: 'ZBJ', units: 1, currency: 'TRY', quoteDate: '2026-11-04' },
-    { code: 'AIS', units: 1, currency: 'TRY', quoteDate: '2026-11-03' },
+    { code: 'ZBJ', units: 1, currency: 'TRY', kind: 'YAT', quoteDate: '2026-11-04' },
+    { code: 'AIS', units: 1, currency: 'TRY', kind: 'YAT', quoteDate: '2026-11-03' },
   ];
   const check = runDataChecks({ rows }).checks.find((c) => c.title === 'Fonlar aynı fiyat gününde');
   assert.equal(check.status, 'warn');
+});
+
+test('Veri kontrolü: sabah hissenin dünkü kapanışı fonlarla "farklı gün" sayılmaz', () => {
+  const rows = [
+    { code: 'ZBJ', units: 1, currency: 'TRY', kind: 'YAT', quoteDate: '2026-12-04' },
+    { code: 'AIS', units: 1, currency: 'TRY', kind: 'YAT', quoteDate: '2026-12-04' },
+    { code: 'ISCTR', units: 1, currency: 'TRY', kind: 'HISSE', quoteDate: '2026-12-03' },
+  ];
+  const check = runDataChecks({ rows }).checks.find((c) => c.title === 'Fonlar aynı fiyat gününde');
+  assert.equal(check.status, 'ok');
 });
 
 test('Tahmini enflasyon: son açıklanan aylık TÜFE geçen güne göre bölünür', () => {

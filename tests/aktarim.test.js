@@ -31,3 +31,16 @@ test('Alış tarihi olmayan kısa geçmiş eskisi gibi reddedilir (en az 20 gün
   assert.equal(added, 0);
   assert.equal(DB.byCode.has('XYZAB'), false);
 });
+
+test('Seans açık mı: şimdiki saate göre (eski kotasyonun "açık" bilgisine göre değil)', async () => {
+  const { regularSessionOpenNow } = await import('../assets/js/asset-groups.js');
+  const at = (iso) => Date.parse(iso);
+  // 4 Aralık 2026 Cuma 08:12 İstanbul = 00:12 New York: iki borsa da kapalı.
+  assert.equal(regularSessionOpenNow('America/New_York', at('2026-12-04T05:12:00Z')), false);
+  assert.equal(regularSessionOpenNow('Europe/Istanbul', at('2026-12-04T05:12:00Z')), false);
+  // 17:00 İstanbul = 10:00 New York: ikisi de açık.
+  assert.equal(regularSessionOpenNow('America/New_York', at('2026-12-04T15:00:00Z')), true);
+  assert.equal(regularSessionOpenNow('Europe/Istanbul', at('2026-12-04T14:00:00Z')), true);
+  // Cumartesi kapalı.
+  assert.equal(regularSessionOpenNow('America/New_York', at('2026-12-05T16:00:00Z')), false);
+});

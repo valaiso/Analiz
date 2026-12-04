@@ -5,7 +5,7 @@ import { DB, indexForDate } from '../data.js';
 import { lineChart, barChart } from '../charts.js';
 import { sliceLastDays } from '../portfolio.js';
 import { cashflowCalendar, realReturn, monthReturn, estimatedInflation } from '../insights.js';
-import { runDataChecks } from '../verify.js';
+import { runDataChecks, isTefasFund } from '../verify.js';
 import { fifoLots, fifoStopaj, lotsMatchUnits } from '../tax.js';
 import { isTurkishMarketClosed } from '../holidays.js';
 import {
@@ -479,11 +479,13 @@ export function renderPanel(ctx) {
   // günü izahnamesine göre önceki iş günü olabilir), ABD varlıkları son seans kapanışıyla.
   const priceDatesOf = (rows) => [...new Set(rows.map((row) => row.quoteDate).filter(Boolean))].sort();
   const liveRows = dailyRows.filter((row) => row.units > 0 && !row.frozen && !row.noDailyChange);
-  const fundDates = priceDatesOf(liveRows.filter((row) => row.currency !== 'USD' && !row.midasCryptoSnapshot));
+  const fundDates = priceDatesOf(liveRows.filter((row) => isTefasFund(row)));
+  const bistDates = priceDatesOf(liveRows.filter((row) => row.currency !== 'USD' && !row.midasCryptoSnapshot && !isTefasFund(row)));
   const usDates = priceDatesOf(liveRows.filter((row) => row.currency === 'USD'));
   const short = (iso) => fmtDate(iso).replace(/ \d{4}$/, '');
   const priceDateNote = [
     fundDates.length ? `fonlar ${fundDates.map(short).join(' / ')} TEFAS fiyatıyla` : '',
+    bistDates.length ? `BIST hisseleri ${bistDates.map(short).join(' / ')} fiyatıyla` : '',
     usDates.length ? `ABD ETF'leri ${usDates.map(short).join(' / ')} kapanışıyla` : '',
   ].filter(Boolean).join(', ');
   const dailyHint = hasMidasTotal
