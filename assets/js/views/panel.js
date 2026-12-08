@@ -62,6 +62,8 @@ let heroShowsAllTimeReal = false;
 // Site açılınca son 1 hafta gösterilir; seçilen aralık oturum boyunca korunur.
 let savedChartRange = '1h';
 let savedChartMode = 'deger';
+// "Kayıtlı günler" kutusu: dakikalık yeniden çizimde kapanmasın, yazılan tarih/tutar silinmesin.
+const historyDraft = { open: false, date: '', value: '' };
 // Para hareketi sorusunda seçilen gün: panel dakikada bir yeniden çizilince öneriye dönmesin.
 let pendingDateChoice = { key: null, date: null };
 
@@ -795,8 +797,14 @@ export function renderPanel(ctx) {
   // Kayıtlı günler: Midas'ta görülen geçmiş gün toplamları elle eklenip düzeltilebilir.
   const historyEditor = () => {
     const stored = valueHistory();
-    const dateInput = h('input', { type: 'date', max: todayInIstanbul() });
-    const valueInput = h('input', { type: 'number', step: 'any', min: '0', placeholder: 'Toplam ₺ (kripto dahil)' });
+    const dateInput = h('input', {
+      type: 'date', max: todayInIstanbul(), value: historyDraft.date || null,
+      oninput: () => { historyDraft.date = dateInput.value; },
+    });
+    const valueInput = h('input', {
+      type: 'number', step: 'any', min: '0', placeholder: 'Hesaplanan toplam ₺', value: historyDraft.value || null,
+      oninput: () => { historyDraft.value = valueInput.value; },
+    });
     // Hepsi saklanır; liste uzamasın diye yalnızca son 14 günün kaydı gösterilir (eski gün yine tarihle düzeltilebilir).
     const allDates = Object.keys(stored).sort().reverse();
     const cutoff = new Date(`${todayInIstanbul()}T12:00:00Z`);
@@ -809,10 +817,15 @@ export function renderPanel(ctx) {
         class: 'btn btn-sm', type: 'button',
         onclick: () => { removePortfolioValue(date); ctx.refresh(); },
       }, 'Sil'))));
-    return h('details', { style: 'margin-top:10px' },
+    const box = h('details', {
+      style: 'margin-top:10px', open: historyDraft.open,
+      ontoggle: () => { historyDraft.open = box.open; },
+    },
       h('summary', { style: 'cursor:pointer;font-size:.85rem' }, `Kayıtlı günler (son 14 gün · toplam ${allDates.length}) · geçmiş gün ekle / düzelt`),
       h('p', { class: 'dim', style: 'margin:8px 0;font-size:.8rem' },
-        'Midas’ta gördüğün bir günün toplam değerini (yatırım + kripto) gir. Aynı gün varsa üzerine yazılır; hafta sonu tarihi Cuma’ya kaydedilir.'),
+        frozenValue > 0.5
+          ? `O günün hesaplanan toplamını gir: Midas toplamından tasfiyedeki fonları (${frozenRows.map((row) => row.code).join(', ')}) çıkar, kripto dahil. Aynı gün varsa üzerine yazılır; hafta sonu tarihi Cuma’ya kaydedilir.`
+          : 'Midas’ta gördüğün bir günün toplam değerini (yatırım + kripto) gir. Aynı gün varsa üzerine yazılır; hafta sonu tarihi Cuma’ya kaydedilir.'),
       h('div', { class: 'btn-row', style: 'align-items:center' }, dateInput, valueInput,
         h('button', {
           class: 'btn btn-primary btn-sm', type: 'button',
@@ -820,11 +833,14 @@ export function renderPanel(ctx) {
             const saved = setPortfolioValue(dateInput.value, valueInput.value);
             if (!saved) { toast('Tarih ve 0’dan büyük bir tutar gir'); return; }
             toast(`${fmtDate(saved)} değeri kaydedildi`);
+            historyDraft.date = '';
+            historyDraft.value = '';
             ctx.refresh();
           },
         }, 'Kaydet')),
       rows.length ? h('div', { class: 'table-wrap', style: 'max-width:420px;margin-top:8px' }, h('table', {},
         h('tbody', {}, rows))) : null);
+    return box;
   };
 
   if (chartDates.length || hasMidasTotal) {
