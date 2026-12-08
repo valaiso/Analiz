@@ -787,7 +787,12 @@ export function renderPanel(ctx) {
     const stored = valueHistory();
     const dateInput = h('input', { type: 'date', max: todayInIstanbul() });
     const valueInput = h('input', { type: 'number', step: 'any', min: '0', placeholder: 'Toplam ₺ (kripto dahil)' });
-    const rows = Object.keys(stored).sort().reverse().map((date) => h('tr', {},
+    // Hepsi saklanır; liste uzamasın diye yalnızca son 14 günün kaydı gösterilir (eski gün yine tarihle düzeltilebilir).
+    const allDates = Object.keys(stored).sort().reverse();
+    const cutoff = new Date(`${todayInIstanbul()}T12:00:00Z`);
+    cutoff.setUTCDate(cutoff.getUTCDate() - 13);
+    const since = cutoff.toISOString().slice(0, 10);
+    const rows = allDates.filter((date) => date >= since).map((date) => h('tr', {},
       h('td', { style: 'text-align:left' }, fmtDate(date)),
       h('td', {}, tl(stored[date])),
       h('td', {}, h('button', {
@@ -795,7 +800,7 @@ export function renderPanel(ctx) {
         onclick: () => { removePortfolioValue(date); ctx.refresh(); },
       }, 'Sil'))));
     return h('details', { style: 'margin-top:10px' },
-      h('summary', { style: 'cursor:pointer;font-size:.85rem' }, `Kayıtlı günler (${rows.length}) · geçmiş gün ekle / düzelt`),
+      h('summary', { style: 'cursor:pointer;font-size:.85rem' }, `Kayıtlı günler (son 14 gün · toplam ${allDates.length}) · geçmiş gün ekle / düzelt`),
       h('p', { class: 'dim', style: 'margin:8px 0;font-size:.8rem' },
         'Midas’ta gördüğün bir günün toplam değerini (yatırım + kripto) gir. Aynı gün varsa üzerine yazılır; hafta sonu tarihi Cuma’ya kaydedilir.'),
       h('div', { class: 'btn-row', style: 'align-items:center' }, dateInput, valueInput,
