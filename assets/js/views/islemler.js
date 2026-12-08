@@ -1,7 +1,7 @@
 /* İşlemler: alım/satım kayıtlarını ekleme, düzenleme ve silme. */
 
 import {
-  h, tl, money, units as fmtUnits, fmtDate, toast, confirmDialog, isNum, openModal,
+  h, tl, money, pct, units as fmtUnits, fmtDate, toast, confirmDialog, isNum, openModal,
 } from '../util.js';
 import {
   DB, priceOnDate, lastDate, indexForDate, addLocalMarketAssets, pruneLocalMarketAssets, usdTryAtIndex,
@@ -10,7 +10,9 @@ import {
   transactions, addTransaction, updateTransaction, removeTransaction, allTransactions, addMidasTransactions,
   isStoredMidasTransaction, saveMidasAccountSnapshot, pruneMidasHistory, trackingStart, afterTrackingStart, recordScanTrades,
   dividends, addDividend, removeDividend, cashflows, addManualCashflow, removeCashflow,
+  bonds, addBond, updateBond, removeBond,
 } from '../store.js';
+import { parseBondReceipt, bondFromReceipt, bondValueNative, bondYield, bondCashflows } from '../bonds.js';
 import { currentMidasPositions } from '../asset-groups.js';
 import { fundPicker, tonedSection } from './common.js';
 import { requestMidasHistory } from '../midas-import.js';
@@ -743,6 +745,112 @@ function dividendSection(ctx) {
     table);
 }
 
+/**
+ * Tahvil / eurobond: bankanın dekontu yapıştırılır, sistem okur ve ekler. Alış dekontu yeni tahvil
+ * ekler; kupon dekontu var olan tahvile kuponu, satış dekontu satışı yazar. Değer dekonttaki
+ * faiz/kuponla hesaplanır (internet gerekmez).
+ */
+function bondSection(ctx, kind) {
+  const isEuro = kind === 'eurobond';
+  const today = new Date().toISOString().slice(0, 10);
+  const textarea = h('textarea', {
+    rows: 6, 'aria-label': isEuro ? 'Eurobond dekontu' : 'Tahvil dekontu',
+    placeholder: 'Bankadaki dekontun tamamını buraya yapıştır (alış, kupon ya da satış dekontu)',
+    style: 'width:100%;resize:vertical;font: .8rem var(--mono)',
+  });
+  const preview = h('div', { class: 'hint' });
+  const addButton = h('button', { class: 'btn btn-primary', type: 'button', disabled: true }, 'Ekle');
+  let pending = null;
+  const sym = (currency) => (currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '₺');
+  const amountText = (value, currency) => (currency === 'TRY' || !currency ? tl(value) : `${sym(currency)}${money(value)}`);
+  const read = () => {
+    pending = null;
+    addButton.disabled = true;
+    const text = textarea.value.trim();
+    if (!text) { preview.textContent = ''; return; }
+    const receipt = parseBondReceipt(text);
+    if (!receipt) { preview.textContent = 'Dekontta ISIN kodu bulunamadı.'; return; }
+    const existing = bonds().find((bond) => bond.isin === receipt.isin);
+    if (receipt.type === 'alis') {
+      const bond = bondFromReceipt(receipt, kind);
+      const missing = [!bond.nominal && 'nominal', !bond.paid && 'işlem tutarı', !bond.buyDate && 'tarih', !bond.maturity && 'vade',
+        !bond.currency && 'para birimi'].filter(Boolean);
+      if (missing.length) { preview.textContent = `Dekonttan okunamadı: ${missing.join(', ')}.`; return; }
+      if (isEuro !== (bond.currency !== 'TRY')) {
+        preview.textContent = isEuro ? 'Bu dekont TL; Tahvil / Bono alanına yapıştır.' : 'Bu dekont dövizli; Eurobond alanına yapıştır.';
+        return;
+      }
+      if (existing && existing.buyDate === bond.buyDate && existing.paid === bond.paid) { preview.textContent = 'Bu alış zaten ekli.'; return; }
+      pending = () => addBond(bond);
+      preview.textContent = `Alış: ${bond.isin} · ${bond.name} · nominal ${fmtUnits(bond.nominal)} · ${fmtDate(bond.buyDate)} · ödenen ${amountText(bond.paid, bond.currency)} · vade ${fmtDate(bond.maturity)}`
+        + (bond.couponRate > 0 ? ` · kupon dönem başı ${pct(bond.couponRate, 2)}` : ' · kuponsuz');
+    } else if (receipt.type === 'kupon') {
+      if (!existing) { preview.textContent = `${receipt.isin} için önce alış dekontunu ekle.`; return; }
+      if (!receipt.date || !(receipt.amount > 0)) { preview.textContent = 'Kupon tarihi ya da tutarı okunamadı.'; return; }
+      if ((existing.coupons || []).some((c) => c.date === receipt.date)) { preview.textContent = 'Bu kupon zaten ekli.'; return; }
+      pending = () => updateBond(existing.id, {
+        coupons: [...(existing.coupons || []), { date: receipt.date, amount: receipt.amount }],
+        ...(receipt.couponRate > 0 ? { couponRate: receipt.couponRate } : {}),
+        ...(receipt.couponCount > 0 ? { couponCount: receipt.couponCount } : {}),
+      });
+      preview.textContent = `Kupon: ${receipt.isin} · ${fmtDate(receipt.date)} · ${amountText(receipt.amount, existing.currency)} hesabına geçmiş`;
+    } else if (receipt.type === 'satis') {
+      if (!existing) { preview.textContent = `${receipt.isin} için önce alış dekontunu ekle.`; return; }
+      if (!receipt.date || !(receipt.amount > 0)) { preview.textContent = 'Satış tarihi ya da tutarı okunamadı.'; return; }
+      pending = () => updateBond(existing.id, { sale: { date: receipt.date, amount: receipt.amount } });
+      preview.textContent = `Satış: ${receipt.isin} · ${fmtDate(receipt.date)} · ${amountText(receipt.amount, existing.currency)}`;
+    } else {
+      preview.textContent = 'Dekontun türü (alış, kupon, satış) anlaşılamadı.';
+      return;
+    }
+    addButton.disabled = false;
+  };
+  textarea.addEventListener('input', read);
+  addButton.addEventListener('click', () => {
+    if (!pending) return;
+    const saved = pending();
+    if (!saved) { toast('Kaydedilemedi; dekontu kontrol et'); return; }
+    toast('Tahvil kaydı güncellendi');
+    ctx.refresh();
+  });
+
+  const list = bonds().filter((bond) => (bond.kind === 'eurobond') === isEuro);
+  const table = list.length ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {},
+      h('th', { style: 'text-align:left' }, 'ISIN'), h('th', {}, 'Nominal'), h('th', {}, 'Alış'), h('th', {}, 'Ödenen'),
+      h('th', {}, 'Bugünkü değer'), h('th', {}, 'Yıllık getiri'), h('th', {}, 'Sonraki ödeme'), h('th', {}, ''))),
+    h('tbody', {}, list.map((bond) => {
+      const value = bondValueNative(bond, today);
+      const rate = bondYield(bond);
+      const next = bondCashflows(bond).find((flow) => flow.date > today);
+      return h('tr', {},
+        h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
+          h('div', { class: 'dim', style: 'font-size:.76rem' }, `${bond.name || ''} · vade ${fmtDate(bond.maturity)}${bond.sale ? ` · ${fmtDate(bond.sale.date)} satıldı` : ''}`)),
+        h('td', {}, fmtUnits(bond.nominal)),
+        h('td', {}, fmtDate(bond.buyDate)),
+        h('td', {}, amountText(bond.paid, bond.currency)),
+        h('td', {}, isNum(value) ? amountText(value, bond.currency) : '—'),
+        h('td', {}, isNum(rate) ? pct(rate * 100, 1) : '—'),
+        h('td', {}, next ? `${fmtDate(next.date)} · ${amountText(next.amount, bond.currency)}` : '—'),
+        h('td', {}, h('button', {
+          class: 'btn btn-sm', type: 'button',
+          onclick: async () => {
+            if (await confirmDialog('Tahvili sil', `${bond.isin} kaydı silinsin mi? Portföy değeri ve getiri geçmişi bu tahvil olmadan yeniden hesaplanır.`)) {
+              removeBond(bond.id);
+              ctx.refresh();
+            }
+          },
+        }, 'Sil')));
+    })))) : null;
+  return tonedSection(isEuro ? 'indigo' : 'teal', isEuro ? '€' : '%', isEuro ? 'Eurobond' : 'Tahvil / Bono',
+    `Bankadan aldığın ${isEuro ? 'eurobondun (USD/EUR)' : 'TL tahvil ve bononun'} dekontunu yapıştır; sistem okuyup ekler. `
+      + 'Değer dekonttaki faiz ve kuponla her gün hesaplanır. Alış günü ödenen para yatırılan para sayılır; kupon ve vade ödemeleri bankaya geçtiği için o gün çıkan para sayılır. '
+      + 'Müşteri no, IBAN gibi bilgiler saklanmaz.',
+    textarea, preview,
+    h('div', { class: 'btn-row', style: 'justify-content:flex-end' }, addButton),
+    table);
+}
+
 /** Elle nakit ekleme/çekme: para hareketi olarak kaydedilir, kâr sayılmaz. */
 function cashSection(ctx) {
   const dateInput = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
@@ -826,6 +934,8 @@ export function renderIslemler(ctx) {
 
   root.append(dividendSection(ctx));
   root.append(cashSection(ctx));
+  // Dekontlar yalnızca bilgisayardan yüklenir; telefonda bu alanlar gizli (değer yine toplama katılır).
+  root.append(h('div', { class: 'grid grid-2 pc-only' }, bondSection(ctx, 'tahvil'), bondSection(ctx, 'eurobond')));
 
   /* --------------------------------------------------------------- ekleme formu */
 

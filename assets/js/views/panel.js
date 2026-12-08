@@ -14,6 +14,7 @@ import {
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
   confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
+  bonds,
 } from '../store.js';
 import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, istanbulDay, scanTradesBetween } from '../scan-rebuild.js';
 import {
@@ -24,6 +25,7 @@ import {
 import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, rangeSelector, sortableTable, RANGES } from './common.js';
 import { goalSection } from './goal.js';
+import { portfolioHistory, portfolioFlows, bondsValueToday, bondValueTRY, bondYield, bondCashflows } from '../bonds.js';
 
 /**
  * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
@@ -199,6 +201,12 @@ export function renderPanel(ctx) {
   const frozenRows = snapshotPositions.filter((row) => row.frozen && isNum(row.marketValueTRY));
   const frozenValue = frozenRows.reduce((sum, row) => sum + row.marketValueTRY, 0);
   const calcTotal = midasPortfolioTotal - frozenValue;
+  // Bankadan alınan tahvil/eurobond (elle eklenir): değeri, getiri ve kazanç hesaplarına katılır.
+  // Günlük kayıtlar Midas'tan yazılmaya devam eder; tahvil değeri okurken eklenir (bonds.js).
+  const bondsNow = bondsValueToday();
+  const portfolioTotal = calcTotal + bondsNow;
+  const bondFlowsNow = portfolioFlows().filter((flow) => flow.source === 'tahvil');
+  const bondsProfit = bondsNow - bondFlowsNow.reduce((sum, flow) => sum + flow.amount, 0);
   {
     const base = trackingBaseline();
     const codes = frozenRows.map((row) => row.code);
@@ -444,7 +452,7 @@ export function renderPanel(ctx) {
   // Geç okutulan taramada aradaki günler düzeltilir; değer değiştiyse panel yeniden çizilir.
   rebuildScanGaps().then((changed) => { if (changed) ctx.refresh(); })
     .catch((error) => console.warn('Aradaki günler düzeltilemedi', error));
-  const real = hasMidasTotal ? realReturn(valueHistory(), cashflows()) : null;
+  const real = hasMidasTotal ? realReturn(portfolioHistory(), portfolioFlows()) : null;
 
   const txs = ctx.analysisTransactions || transactions();
   // Tahmini stopaj (bugün satılsa): aracı kurum gibi "ilk giren ilk çıkar" partileriyle.
@@ -524,7 +532,7 @@ export function renderPanel(ctx) {
   // kâr/zarar Fonlar/ETF/Kripto kartlarındaki "Toplam" rozetlerinde kalır.
   // Bugünün kaydı en fazla 30 dakikada bir yazılır; kutu kartlarla aynı anı göstersin diye
   // son kaydın yerine anlık toplam değer kullanılır.
-  const liveEnd = hasMidasTotal && midasSnapshotComplete && real?.endValue > 0 ? calcTotal : real?.endValue;
+  const liveEnd = hasMidasTotal && midasSnapshotComplete && real?.endValue > 0 ? portfolioTotal : real?.endValue;
   const totalGain = real && isNum(real.twr)
     ? { total: liveEnd - real.startValue - real.netFlows, totalPct: ((1 + real.twr / 100) * (liveEnd / real.endValue) - 1) * 100 }
     : { total: null, totalPct: null };
@@ -551,7 +559,7 @@ export function renderPanel(ctx) {
   })();
   // Gerçek getiri (para girişlerinden arındırılmış): normalde yanındaki TÜFE ile aynı ayın getirisi;
   // yeni TÜFE açıklanınca o aya geçer. Tüm zamanlar görünümü "Toplam kazanç"taki yüzdeyle aynıdır.
-  const cpiMonthReturn = hasMidasTotal ? monthReturn(valueHistory(), cashflows(), cpi.month) : null;
+  const cpiMonthReturn = hasMidasTotal ? monthReturn(portfolioHistory(), portfolioFlows(), cpi.month) : null;
   const dividendSum = (from, to) => dividends()
     .filter((item) => item.date > from && (!to || item.date <= to) && item.date >= (trackingStart() || ''))
     .reduce((sum, item) => sum + item.amount, 0);
@@ -615,9 +623,10 @@ export function renderPanel(ctx) {
       h('span', { class: 'hero-eyebrow' }, `PORTFÖY ÖZETİ${snapshotTime ? ` · MİDAS ${snapshotTime}` : ''}`),
       h('h2', {}, totalValueText),
       // Üstteki Midas toplamı tasfiyedekileri içerir; getiri ve kazanç bu rakam üzerinden hesaplanır.
-      hasMidasTotal && frozenValue > 0.5 ? h('div', { class: 'hero-calc' },
-        h('span', {}, 'Hesaplanan'), h('strong', {}, tl(calcTotal)),
-        h('em', {}, 'tasfiyedekiler hariç · getiri ve kazanç bunun üzerinden')) : null,
+      hasMidasTotal && (frozenValue > 0.5 || bondsNow > 0) ? h('div', { class: 'hero-calc' },
+        h('span', {}, 'Hesaplanan'), h('strong', {}, tl(portfolioTotal)),
+        h('em', {}, [frozenValue > 0.5 ? 'tasfiyedekiler hariç' : '', bondsNow > 0 ? `tahvil ${tl(bondsNow)} dahil` : '',
+          'getiri ve kazanç bunun üzerinden'].filter(Boolean).join(' · '))) : null,
       h('p', {}, totalValueSub)),
     h('div', { class: 'hero-figures' },
       heroGainBox(),
@@ -634,7 +643,8 @@ export function renderPanel(ctx) {
     runDataChecks({
       snapshot: midasSnapshot, rows: displayPositions, stockAccount, cryptoTotal, total: midasPortfolioTotal, recordTotal: calcTotal,
       dailyAmount, history: valueHistory(), flows: cashflows(), start: trackingStart(), baseline: trackingBaseline(),
-      totalGain: totalGain.total, openingRows,
+      // Tahvilin kazancı kartlarda yok; karşılaştırmadan önce çıkarılır.
+      totalGain: isNum(totalGain.total) ? totalGain.total - bondsProfit : null, openingRows,
       realizedSinceStart: !trackingStart() ? 0
         : (ledgerRealized || cashflowCalendar(txs, trackingStart(), startRows).realizedSales
           .filter((sale) => sale.date >= trackingStart())).reduce((sum, sale) => sum + sale.amount, 0),
@@ -698,7 +708,7 @@ export function renderPanel(ctx) {
   // çizilir: kayıt ilk Midas toplamının alındığı günden başlar ve her gün eklenir.
   // Midas yoksa işlem kayıtlarından modellenen geçmiş kullanılır.
   if (hasMidasTotal && midasSnapshotComplete) recordPortfolioValue(todayInIstanbul(), calcTotal, valueBasis);
-  const storedValues = valueHistory();
+  const storedValues = portfolioHistory();
   const chartDates = hasMidasTotal
     ? Object.keys(storedValues).filter((date) => isNum(storedValues[date])).sort()
     : [...series.dates];
@@ -869,7 +879,7 @@ export function renderPanel(ctx) {
       // Grup değeri ve payı tasfiyedekiler hariç (kutucukları yine listelenir).
       groupValue: group.rows.reduce((sum, row) => sum + (row.frozen ? 0 : row.marketValueTRY || 0), 0),
     })).sort((a, b) => b.groupValue - a.groupValue);
-    const share = (value) => (calcTotal > 0 ? value / calcTotal * 100 : null);
+    const share = (value) => (portfolioTotal > 0 ? value / portfolioTotal * 100 : null);
     const groupCard = (group, sub, ...children) => toneCard({
       ...(SECTION_TONES[group.label] || SECTION_TONES.Diğer),
       title: groupTitles[group.label] || group.label, sub,
@@ -920,6 +930,35 @@ export function renderPanel(ctx) {
       table.element));
   }
 
+  // Bankadan alınan tahvil/eurobond: değeri dekonttaki faiz ve kupondan her gün hesaplanır.
+  {
+    const today = todayInIstanbul();
+    const held = bonds().filter((bond) => isNum(bondValueTRY(bond, today)) && bondValueTRY(bond, today) > 0);
+    if (held.length) {
+      const rows = held.map((bond) => {
+        const value = bondValueTRY(bond, today);
+        const next = bondCashflows(bond).find((flow) => flow.date > today);
+        const rate = bondYield(bond);
+        return h('tr', {},
+          h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
+            h('div', { class: 'dim', style: 'font-size:.76rem' }, `${bond.kind === 'eurobond' ? 'Eurobond' : 'Tahvil'} · vade ${fmtDate(bond.maturity)}`)),
+          h('td', {}, tl(value)),
+          h('td', {}, isNum(rate) ? pct(rate * 100, 1) : '—'),
+          h('td', {}, next ? fmtDate(next.date) : '—'));
+      });
+      root.append(toneCard({
+        tone: 'teal', icon: '%', title: 'Tahvil / Eurobond',
+        sub: 'bankadan · değer dekonttaki faiz ve kupondan',
+        figure: tl(bondsNow),
+        figureSub: portfolioTotal > 0 ? `portföyün ${pct(bondsNow / portfolioTotal * 100, 1)}` : `${held.length} tahvil`,
+        collapsible: 'panel-tahvil',
+      }, h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Tahvil'), h('th', {}, 'Değer'),
+          h('th', {}, 'Yıllık getiri'), h('th', {}, 'Sonraki ödeme'))),
+        h('tbody', {}, rows)))));
+    }
+  }
+
   /* --------------------------------------------------------------- nakit akışı */
 
   const nakit = cashflowCalendar(txs, trackingStart(), startRows);
@@ -936,7 +975,7 @@ export function renderPanel(ctx) {
   {
     const start = trackingStart();
     const byMonth = new Map();
-    for (const flow of cashflows()) {
+    for (const flow of portfolioFlows()) {
       if (flow.kind === 'kripto' || (start && flow.date < start) || !Number(flow.amount)) continue;
       const month = String(flow.date).slice(0, 7);
       byMonth.set(month, (byMonth.get(month) || 0) + Number(flow.amount));
@@ -1078,7 +1117,7 @@ export function renderPanel(ctx) {
 
   // Sayfanın en altı. Tasfiyedeki fonlar diğer hesaplarda olduğu gibi burada da sayılmaz.
   root.append(goalSection({
-    value: hasMidasTotal ? calcTotal : hasMidasImportState ? null : totals.value,
+    value: hasMidasTotal ? portfolioTotal : hasMidasImportState ? null : totals.value,
     today: todayInIstanbul(),
     start: trackingStart(),
     notes: [

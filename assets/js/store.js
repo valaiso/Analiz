@@ -834,6 +834,37 @@ export function manualCashflowsBetween(from, to) {
     .reduce((sum, flow) => sum + flow.amount, 0);
 }
 
+/* ------------------------------------------------- tahvil / eurobond (banka) */
+
+// Bankadan alınan tahviller elle (dekont yapıştırarak) eklenir; Midas'la ilgisi yoktur.
+// Yalnızca dekonttan okunan tahvil bilgileri saklanır (müşteri no, IBAN vb. saklanmaz).
+export const bonds = () => (Array.isArray(state.bonds) ? state.bonds : []);
+
+export function addBond(bond) {
+  if (!bond?.isin || !(bond.nominal > 0) || !(bond.paid > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(bond.buyDate))) return null;
+  const record = { ...bond, id: uid(), coupons: Array.isArray(bond.coupons) ? bond.coupons : [] };
+  state.bonds = [...bonds(), record].sort((a, b) => a.buyDate.localeCompare(b.buyDate));
+  persist();
+  return record;
+}
+
+export function updateBond(id, patch) {
+  let found = null;
+  state.bonds = bonds().map((bond) => {
+    if (bond.id !== id) return bond;
+    found = { ...bond, ...patch };
+    return found;
+  });
+  if (found) persist();
+  return found;
+}
+
+export function removeBond(id) {
+  const before = bonds().length;
+  state.bonds = bonds().filter((bond) => bond.id !== id);
+  if (state.bonds.length !== before) persist();
+}
+
 /* --------------------------------------------------------------- temettüler */
 
 // Temettü getiridir, ana para değildir. Midas taraması temettüyü "para

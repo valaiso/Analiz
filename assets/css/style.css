@@ -1049,3 +1049,8 @@ html[data-theme="dark"] .cls-fon { --cls: #3b7ddd; } html[data-theme="dark"] .cl
 @media (prefers-reduced-motion: reduce) {
   .goal-ring-bar { transition: none; }
 }
+
+/* Yalnızca bilgisayarda: tahvil/eurobond dekont yapıştırma alanları telefonda gösterilmez. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) {
+  .pc-only { display: none !important; }
+}

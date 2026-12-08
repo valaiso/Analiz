@@ -385,6 +385,12 @@ export function usdTryAtIndex(idx) {
   return isNum(rate) && rate > 0 ? rate : null;
 }
 
+/** Takvim günündeki EUR/TRY (eurobond için); seri yoksa null. */
+export function eurTryAtIndex(idx) {
+  const rate = DB.benchmarks?.EURTRY?.values?.[idx];
+  return isNum(rate) && rate > 0 ? rate : null;
+}
+
 /** Varlığın kendi para biriminden raporlama para birimi TRY'ye çeviri katsayısı. */
 export function fxToTRY(code, idx) {
   return currencyForCode(code) === 'USD' ? usdTryAtIndex(idx) : 1;

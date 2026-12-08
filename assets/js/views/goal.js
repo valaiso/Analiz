@@ -7,6 +7,7 @@ import { DB } from '../data.js';
 import { lineChart } from '../charts.js';
 import { settings, setSetting, cashflows, valueHistory } from '../store.js';
 import { rangeSelector } from './common.js';
+import { portfolioHistory, portfolioFlows } from '../bonds.js';
 import {
   SCENARIO_SPREAD, MAX_MONTHS, MIN_OWN_RETURN_MONTHS, OWN_RETURN_WINDOW, monthlyReturns, ownAnnualReturn,
   addMonths, durationText, parseAmount, parsePercent, trailingChange, cpiFactor,
@@ -42,7 +43,7 @@ const SOURCE_TEXT = {
 function marketInputs(today, start) {
   const calendar = DB.calendar || [];
   const hint = typicalMonthlyContribution(cashflows(), start, today);
-  const ownMonths = monthlyReturns(valueHistory(), cashflows(), start, today);
+  const ownMonths = monthlyReturns(portfolioHistory(), portfolioFlows(), start, today);
   const own = ownAnnualReturn(ownMonths);
   return {
     tufe12m: round1(trailingChange(DB.benchmarks?.TUFE?.values, calendar, today)),

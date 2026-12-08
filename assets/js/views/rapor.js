@@ -6,6 +6,7 @@ import { lineChart } from '../charts.js';
 import { valueHistory, cashflows, dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud } from '../store.js';
 import { buildMonthlyReport, reportMonths, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
 import { tonedSection } from './common.js';
+import { portfolioHistory, portfolioFlows } from '../bonds.js';
 
 const LINE_COLORS = {
   PORTFOY: '#1f5fbf', BIST100: 'var(--c2)', SP500TL: 'var(--c3)', GRAMALTIN: 'var(--c7)',
@@ -204,12 +205,12 @@ function renderReport(report, { preview }) {
 
 export function renderRapor() {
   const root = h('div', { class: 'stack' });
-  const history = valueHistory();
+  const history = portfolioHistory();
   const snapshots = monthlySnapshots();
   const months = reportMonths(history, snapshots);
   const input = (month) => ({
     // Rapor yalnızca Midas verisiyle hazırlanır; elle girilen eski işlemler kullanılmaz.
-    month, history, flows: cashflows().filter((f) => afterTrackingStart(f.date)),
+    month, history, flows: portfolioFlows().filter((f) => afterTrackingStart(f.date)),
     dividends: dividends().filter((d) => afterTrackingStart(d.date)), snapshots,
     transactions: transactions().filter((tx) => tx.source === 'midas' && afterTrackingStart(tx.date)),
     fifoLots: fifoLotsCloud(),

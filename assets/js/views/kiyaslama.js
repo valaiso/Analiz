@@ -6,6 +6,7 @@ import { transactions, valueHistory, cashflows, trackingStart, afterTrackingStar
 import { DB, indexForDate } from '../data.js';
 import { lineChart } from '../charts.js';
 import { emptyState, rangeSelector, tonedSection } from './common.js';
+import { portfolioHistory, portfolioFlows } from '../bonds.js';
 
 const BENCH_STYLES = {
   BIST100: { color: 'var(--c2)' },
@@ -44,7 +45,8 @@ export function renderKiyaslama(ctx) {
   }
 
   const root = h('div', { class: 'stack' });
-  const available = Object.keys(DB.benchmarks || {});
+  // EUR/TL yalnızca eurobond değerlemesi için; kıyaslamada gösterilmez.
+  const available = Object.keys(DB.benchmarks || {}).filter((key) => key !== 'EURTRY');
   const selected = new Set(available.filter((key) => !savedHidden.has(key)));
 
   /* --------------------------------------------------------- grafik ve kontroller */
@@ -52,8 +54,8 @@ export function renderKiyaslama(ctx) {
   // Portföy çizgisi, gerçek değerlerin siteye girilmeye başladığı günden (ilk kayıt,
   // 16.10.2026) itibaren kaydedilen günlük toplamlardan çizilir; para yatırma/çekme
   // getiri sayılmaz (zaman ağırlıklı). İşlem kayıtlarından modellenen eski seri kullanılmaz.
-  const history = valueHistory();
-  const flows = cashflows();
+  const history = portfolioHistory();
+  const flows = portfolioFlows();
   const historyDates = Object.keys(history).filter((date) => Number(history[date]) > 0).sort();
   const firstRecord = historyDates[0] || null;
   const levels = new Map();

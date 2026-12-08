@@ -10,6 +10,7 @@ import {
 import { settings, setSetting, valueHistory, cashflows, trackingStart } from '../store.js';
 import { indexForDate } from '../data.js';
 import { kpiCard, sectionCard, emptyState, tonedSection } from './common.js';
+import { portfolioHistory, portfolioFlows } from '../bonds.js';
 
 /** Seriden düşüş (drawdown) yüzdeleri üretir. */
 function drawdownSeries(values) {
@@ -26,7 +27,7 @@ export function renderRisk(ctx) {
   const { open } = analysis;
   // Risk, hesaba kaydedilen gerçek günlük değerlerden hesaplanır (ilk kayıt 16.10.2026);
   // kayıt yoksa eski işlem kayıtlarından modellenen seri kullanılır.
-  const recorded = recordedSeries(valueHistory(), cashflows());
+  const recorded = recordedSeries(portfolioHistory(), portfolioFlows());
   const series = recorded.dates.length >= 2
     ? { ...recorded, start: Math.max(0, indexForDate(recorded.dates[0])) }
     : trackingStart() ? { ...recorded, start: 0 } : analysis.series;

@@ -336,8 +336,17 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
         print(f"  Ons altin cekilemedi: {exc}", flush=True)
         gold_usd = {}
 
+    # EUR/TRY: Euro cinsi eurobondların TL değeri için.
+    try:
+        eurtry = yahoo_series("EURTRY=X", start, end)
+    except Exception as exc:                                    # noqa: BLE001
+        print(f"  EUR/TRY cekilemedi: {exc}", flush=True)
+        eurtry = {}
+
     add("BIST100", "BIST 100", "puan", bist)
     add("USDTRY", "Dolar/TL", "TL", usdtry)
+    if eurtry:
+        add("EURTRY", "Euro/TL", "TL", eurtry)
 
     # Gram altın: Türkiye'deki gerçek gram fiyatını takip eden altın borsa yatırım fonlarının
     # (TEFAS) eşit ağırlıklı getirisi. Vadeli ons × kur formülü yurt içi fiyattan sapıyordu
