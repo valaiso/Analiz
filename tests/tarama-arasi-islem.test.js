@@ -48,3 +48,12 @@ test('Emirler adetle tutmuyorsa (eksik işlem) eski hesaba dönülür', () => {
   const change = unexplainedChange(before, after, [{ code: 'FON', type: 'AL', units: 50, price: 10, account: 'stock' }]);
   near(change.market, 100);
 });
+
+test('Yeni alınmış, emri okunmamış hisse: alıştan beri kazancı Midas maliyetiyle hesaplanır', () => {
+  const before = baseline({ FON: 100 }, { FON: 10 }, 20000);
+  // 1000 adet 10,00'dan alındı (emir okunmadı), şimdi 10,20; Midas ort. maliyet 10,00.
+  const after = { ...baseline({ FON: 100, YENI: 1000 }, { FON: 10, YENI: 10.2 }, 10000), costTRY: { YENI: 10000 } };
+  const change = unexplainedChange(before, after);
+  assert.ok(Math.abs(change.amount) < 0.01, String(change.amount));
+  near(change.market, 200);
+});

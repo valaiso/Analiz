@@ -167,6 +167,9 @@ export function midasBaseline() {
     || snapshot.positionsCaptured !== true || !Number.isFinite(snapshot.summary?.totalValue)) return null;
   const units = {};
   const unitTRY = {};
+  // Midas'ın gösterdiği toplam alış maliyeti (adet × ort. maliyet, TL): yeni alınıp emri henüz
+  // okunmamış varlığın alıştan beri kazancını para girişi sanmamak için.
+  const costTRY = {};
   const fxAt = (currency, at) => currencyFxToTRY('', currency, indexForDate(String(at || '').slice(0, 10)));
   const stockFx = fxAt('USD', snapshot.stockCapturedAt);
   // Midas fon fiyatını kuruşa yuvarlar (0,11559 → 0,12). Binlerce adetli fonda bu, iki tarama
@@ -187,6 +190,7 @@ export function midasBaseline() {
     }
     units[row.code] = row.units;
     unitTRY[row.code] = price * fx;
+    if (Number(row.avgCost) > 0) costTRY[row.code] = row.units * row.avgCost * fx;
     if (FROZEN_FUND_CODES.has(row.code)) frozenValue += row.units * price * fx;
   }
   let cryptoTotal = 0;
@@ -210,6 +214,7 @@ export function midasBaseline() {
     frozenValue,
     units,
     unitTRY,
+    costTRY,
   };
 }
 
@@ -279,6 +284,9 @@ export function unexplainedChange(previous, current, trades = []) {
     const priced = (!oldUnits || Number.isFinite(before)) && (!newUnits || Number.isFinite(after));
     if (flow && priced && same(oldUnits + flow.units, newUnits)) {
       market += (newUnits ? newUnits * after : 0) - (oldUnits ? oldUnits * before : 0) + flow.cash;
+    } else if (!flow && !oldUnits && newUnits && Number.isFinite(after) && current.costTRY?.[code] > 0) {
+      // Yeni alınmış, emri okunmamış varlık: alıştan beri kazancı Midas'ın gösterdiği maliyetle.
+      market += newUnits * after - current.costTRY[code];
     } else if (oldUnits && Number.isFinite(before) && Number.isFinite(after)) {
       market += oldUnits * (after - before);
     }
