@@ -13,9 +13,9 @@ import {
   recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, setPortfolioValue, removePortfolioValue, cashflows,
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
-  confirmPendingCashflow, rejectPendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
+  confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
 } from '../store.js';
-import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, istanbulDay } from '../scan-rebuild.js';
+import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, istanbulDay, scanTradesBetween } from '../scan-rebuild.js';
 import {
   currentMidasPositions, currentMidasCryptoPositions, addSiteMarketMetrics, applyDailyMarketTransactions,
   groupAssetRows, assetType, midasStockAccountValue, assetLabel, fundStopajRate, midasBaseline,
@@ -360,25 +360,28 @@ export function renderPanel(ctx) {
       sinceStartLedger(), trackingBaseline()?.rows) : null,
   } : null;
   const previousBaseline = midasBaselineState();
-  if (currentBaseline && previousBaseline?.key !== currentBaseline.key) {
+  // İki tarama arasında fiyat hareketiyle (aradaki alım-satımların kârı/zararı dahil) açıklanamayan değişim.
+  const detectCashflow = (before, after) => {
     // Kripto hesabı ilk kez okunduysa eklenen değer para girişi değildir.
-    const cryptoNewlyCaptured = !previousBaseline?.key?.split('|')[1] && currentBaseline.key.split('|')[1];
-    const priceChange = previousBaseline && !cryptoNewlyCaptured
-      ? unexplainedChange(previousBaseline, currentBaseline) : null;
-    const booked = priceChange ? bookCashflow(previousBaseline.book, currentBaseline.book) : null;
+    const cryptoNewlyCaptured = !before?.key?.split('|')[1] && after.key.split('|')[1];
+    const priceChange = before && !cryptoNewlyCaptured
+      ? unexplainedChange(before, after, scanTradesBetween(before.key, after.key)) : null;
+    const booked = priceChange ? bookCashflow(before.book, after.book) : null;
     const rawChange = priceChange && Number.isFinite(booked) ? { ...priceChange, amount: booked, method: 'defter' } : priceChange;
+    if (!rawChange) return null;
     // Bu aralıkta girilmiş temettüler para girişi değildir; elle girilen nakit zaten
     // kayıtlıdır. İkisi de tespitten düşülür ki aynı para ikinci kez sorulmasın.
-    const change = rawChange ? (() => {
-      const from = String(previousBaseline.at || '').slice(0, 10);
-      const to = String(currentBaseline.at || '').slice(0, 10);
-      const amount = rawChange.amount - dividendsBetween(from, to) - manualCashflowsBetween(from, to);
-      // Eşik: son 1 haftanın piyasa kazancının %50'si, en az oynayan kısmın binde 1'i.
-      // Hafta, yeni taramanın gününden öncesine kadar sayılır (sorgulanan para kendini saymasın).
-      const weekly = weeklyMarketGain(valueHistory(), cashflows(), to);
-      const threshold = cashflowThreshold(previousBaseline, weekly);
-      return { ...rawChange, amount, threshold, weekly, significant: Math.abs(amount) >= threshold };
-    })() : null;
+    const from = String(before.at || '').slice(0, 10);
+    const to = String(after.at || '').slice(0, 10);
+    const amount = rawChange.amount - dividendsBetween(from, to) - manualCashflowsBetween(from, to);
+    // Eşik: son 1 haftanın piyasa kazancının %50'si, en az oynayan kısmın binde 1'i.
+    // Hafta, yeni taramanın gününden öncesine kadar sayılır (sorgulanan para kendini saymasın).
+    const weekly = weeklyMarketGain(valueHistory(), cashflows(), to);
+    const threshold = cashflowThreshold(before, weekly);
+    return { ...rawChange, amount, threshold, weekly, significant: Math.abs(amount) >= threshold };
+  };
+  if (currentBaseline && previousBaseline?.key !== currentBaseline.key) {
+    const change = detectCashflow(previousBaseline, currentBaseline);
     const updated = updateMidasBaseline(currentBaseline, change?.significant ? change : null);
     // İki tarama arasındaki günler okunan emirler ve para hareketleriyle düzeltilir (scan-rebuild.js).
     if (updated && previousBaseline?.key) {
@@ -386,6 +389,14 @@ export function renderPanel(ctx) {
     }
   } else if (currentBaseline?.book) {
     attachBaselineBook(currentBaseline.key, currentBaseline.book);
+  }
+  // Bekleyen soru eski hesapla açılmış olabilir: aynı tarama için yeniden hesaplanır.
+  {
+    const open = pendingCashflow();
+    if (open?.previousBaseline && currentBaseline && open.key === currentBaseline.key) {
+      const again = detectCashflow(open.previousBaseline, currentBaseline);
+      if (again) revisePendingCashflow(open.key, again.amount, again.significant);
+    }
   }
   const pending = pendingCashflow();
   if (pending) {

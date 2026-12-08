@@ -249,13 +249,39 @@ export function weeklyMarketGain(history, flows, before) {
  * nakit ile varlık arasında yer değiştirdiği için toplamı değiştirmez; geriye
  * kalan fark para yatırma/çekme (veya temettü) olarak yorumlanır.
  */
-export function unexplainedChange(previous, current) {
+export function unexplainedChange(previous, current, trades = []) {
   if (!previous || !current) return null;
+  // Aradaki emirler (kod → alış/satış): adetler emirlerle tutuyorsa o varlığın kârı/zararı tam
+  // hesaplanır: son değer − ilk değer + satış geliri − alış bedeli. Böylece iki tarama arasında
+  // satılıp yeni taramada görünmeyen hissenin zararı (Aralık 2026, ISCTR) para çekme sanılmaz.
+  const traded = new Map();
+  for (const t of trades || []) {
+    if (!t?.code || !(t.units > 0) || !(t.price > 0) || !['AL', 'SAT'].includes(t.type)) continue;
+    const key = t.account === 'crypto' ? `KRIPTO:${t.code}` : t.code;
+    const entry = traded.get(key) || { units: 0, cash: 0 };
+    const fx = Number(t.fx) || 1;
+    const fee = (Number(t.fee) || 0) * fx;
+    const tax = (Number(t.withholdingTax) || 0) * fx;
+    const gross = t.units * t.price * fx;
+    entry.units += t.type === 'AL' ? t.units : -t.units;
+    entry.cash += t.type === 'SAT' ? gross - fee - tax : -(gross + fee);
+    traded.set(key, entry);
+  }
+  const same = (a, b) => Math.abs(a - b) <= Math.max(1e-6, Math.abs(b) * 1e-6);
   let market = 0;
-  for (const [code, oldUnits] of Object.entries(previous.units)) {
-    const before = previous.unitTRY[code];
-    const after = current.unitTRY[code];
-    if (Number.isFinite(before) && Number.isFinite(after)) market += oldUnits * (after - before);
+  const codes = new Set([...Object.keys(previous.units || {}), ...Object.keys(current.units || {})]);
+  for (const code of codes) {
+    const oldUnits = Number(previous.units?.[code]) || 0;
+    const newUnits = Number(current.units?.[code]) || 0;
+    const before = previous.unitTRY?.[code];
+    const after = current.unitTRY?.[code];
+    const flow = traded.get(code);
+    const priced = (!oldUnits || Number.isFinite(before)) && (!newUnits || Number.isFinite(after));
+    if (flow && priced && same(oldUnits + flow.units, newUnits)) {
+      market += (newUnits ? newUnits * after : 0) - (oldUnits ? oldUnits * before : 0) + flow.cash;
+    } else if (oldUnits && Number.isFinite(before) && Number.isFinite(after)) {
+      market += oldUnits * (after - before);
+    }
   }
   const amount = current.total - previous.total - market;
   const threshold = cashflowThreshold(previous);

@@ -610,6 +610,20 @@ export function confirmPendingCashflow(kind, date = null) {
 }
 
 /**
+ * Bekleyen soru yeniden hesaplandı (ör. aradaki satışın zararı artık fiyat hareketi sayılıyor):
+ * fark eşiğin altına indiyse soru kaldırılır, değiştiyse tutar güncellenir. Tarama kabul edilmiş kalır.
+ */
+export function revisePendingCashflow(key, amount, significant) {
+  const pending = state.pendingCashflow;
+  if (!pending || pending.key !== key || !Number.isFinite(amount)) return false;
+  const rounded = Math.round(amount * 100) / 100;
+  if (significant && Math.abs(rounded - pending.amount) < 1) return false;
+  state.pendingCashflow = significant ? { ...pending, amount: rounded } : null;
+  persist();
+  return true;
+}
+
+/**
  * Kullanıcı "Hayır" dedi: tarama şüphelidir. Önceki fotoğraf geri yüklenir ki
  * yeniden eşitlemeden sonraki tarama yine ona göre karşılaştırılsın.
  */

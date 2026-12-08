@@ -194,6 +194,17 @@ function priceTRY(code, day) {
   return price > 0 && fx > 0 ? price * fx : null;
 }
 
+/**
+ * İki tarama arasında gerçekleşen emirler (TL kuruyla): her hesabın önceki taramasından sonra,
+ * yeni taramasından önce. Para giriş/çıkışı tespitinde satılan/alınan varlığın kârı-zararı için.
+ */
+export function scanTradesBetween(previousKey, currentKey) {
+  const windows = accountWindows(previousKey, currentKey);
+  if (!windows.length) return [];
+  return pricedTrades(scanRebuild().trades || [])
+    .filter((t) => windows.some((w) => w.account === t.account && tradedAfter(t, w.from) && !tradedAfter(t, w.to)));
+}
+
 /** Bekleyen para hareketi sorusu için tarih aralığı ve öneri. */
 export function pendingFlowDate(pending) {
   const key = pending?.key || midasBaselineState()?.key;
