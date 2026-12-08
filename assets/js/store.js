@@ -351,7 +351,11 @@ export function tradingDateFor(date) {
   return friday.toISOString().slice(0, 10);
 }
 
-export function recordPortfolioValue(calendarDate, value) {
+/**
+ * basis: kaydın hangi fiyatlarla yazıldığı, { KOD: [adet, fiyat] } (yalnızca TL fiyatlı fon/BIST hissesi).
+ * Gün kapandıktan sonra o günün kesin fiyatı gelince kayıt bununla düzeltilir (settleRecordedValues).
+ */
+export function recordPortfolioValue(calendarDate, value, basis = null) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(calendarDate)) || !(Number.isFinite(value) && value > 0)) return false;
   const date = tradingDateFor(calendarDate);
   if (!afterTrackingStart(date)) return false;
@@ -365,8 +369,76 @@ export function recordPortfolioValue(calendarDate, value) {
   history[date] = rounded;
   state.valueHistory = history;
   state.valueHistoryUpdatedAt = new Date().toISOString();
+  setValueBasis(date, basis && Object.keys(basis).length ? basis : null);
   persist();
   return true;
+}
+
+function setValueBasis(date, basis) {
+  const all = { ...(state.valueBasis || {}) };
+  if (basis) all[date] = basis; else delete all[date];
+  state.valueBasis = all;
+}
+
+const VALUE_BASIS_DAYS = 10;
+const SETTLE_MAX_SHARE = 0.02;
+
+/**
+ * Geçmiş günlerin kaydını o günün kesin fiyatıyla düzeltir. Bir günün son kaydı çoğu zaman o günün
+ * fiyatı yayımlanmadan yazılır (ör. akşam okutulan Midas'ta fon dünkü fiyatta, hisse seans içi fiyatta):
+ * Aralık 2026'da 3–4 Ara kayıtları bu yüzden düşük kaldı ve 7 Ara'nın zararı kâr gibi göründü.
+ * Fiyat gelince fark adet × (kesin fiyat − kullanılan fiyat) olarak eklenir; o kalem bir daha düzeltilmez.
+ * exactPrice(code, date): o güne ait gerçek fiyat ya da null (henüz yok / yüklenmedi).
+ * Döndürür: [{ date, delta }] düzeltilen günler.
+ */
+export function settleRecordedValues(today, exactPrice) {
+  const all = state.valueBasis || {};
+  const dates = Object.keys(all);
+  if (!dates.length) return [];
+  const cutoff = new Date(`${today}T12:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate() - VALUE_BASIS_DAYS);
+  const oldest = cutoff.toISOString().slice(0, 10);
+  const history = { ...(state.valueHistory || {}) };
+  const next = { ...all };
+  const rebuild = state.scanRebuild || {};
+  const written = { ...(rebuild.written || {}) };
+  const base = { ...(rebuild.base || {}) };
+  const settled = [];
+  let changed = false;
+  for (const date of dates.sort()) {
+    if (date >= today) continue;
+    const value = history[date];
+    if (date < oldest || !(value > 0)) { delete next[date]; changed = true; continue; }
+    let delta = 0;
+    const remaining = {};
+    for (const [code, entry] of Object.entries(all[date] || {})) {
+      const [units, price] = Array.isArray(entry) ? entry : [];
+      const close = Number(exactPrice(code, date));
+      if (!(units > 0 && price > 0)) continue;
+      if (!(close > 0)) { remaining[code] = entry; continue; }
+      delta += units * (close - price);
+    }
+    if (Object.keys(remaining).length) next[date] = remaining; else delete next[date];
+    if (Object.keys(remaining).length !== Object.keys(all[date] || {}).length) changed = true;
+    // Beklenmedik büyüklükte fark (yanlış veri) kayda yazılmaz.
+    if (Math.abs(delta) < 0.01 || Math.abs(delta) > value * SETTLE_MAX_SHARE) continue;
+    const corrected = Math.round((value + delta) * 100) / 100;
+    // Taramalar arası düzeltme bu günü izliyorsa onun kaydı da kaydırılır (elle düzeltme sayılmasın).
+    if (written[date] === value) {
+      written[date] = corrected;
+      if (base[date] > 0) base[date] = Math.round((base[date] + delta) * 100) / 100;
+    }
+    history[date] = corrected;
+    settled.push({ date, delta: Math.round(delta * 100) / 100 });
+  }
+  if (!changed && !settled.length) return [];
+  if (settled.length) {
+    state.valueHistory = history;
+    if (rebuild.written) state.scanRebuild = { ...rebuild, written, base };
+  }
+  state.valueBasis = next;
+  persist();
+  return settled;
 }
 
 /**
@@ -431,6 +503,7 @@ export function setPortfolioValue(calendarDate, value) {
   const date = tradingDateFor(calendarDate);
   if (!afterTrackingStart(date)) return null;
   state.valueHistory = { ...(state.valueHistory || {}), [date]: amount };
+  setValueBasis(date, null); // elle girilen değer sonradan fiyatla düzeltilmez
   persist();
   return date;
 }
@@ -439,6 +512,7 @@ export function removePortfolioValue(date) {
   const history = { ...(state.valueHistory || {}) };
   delete history[date];
   state.valueHistory = history;
+  setValueBasis(date, null);
   persist();
 }
 

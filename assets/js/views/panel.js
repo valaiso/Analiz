@@ -1,7 +1,7 @@
 /* Panel: portföyün özeti - toplam değer, günlük ve toplam kazanç, pozisyonlar. */
 
 import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate, toast, confirmDialog } from '../util.js';
-import { DB, indexForDate } from '../data.js';
+import { DB, indexForDate, cachedHistory, exactPriceAtIndex } from '../data.js';
 import { lineChart, barChart } from '../charts.js';
 import { sliceLastDays } from '../portfolio.js';
 import { cashflowCalendar, realReturn, monthReturn, estimatedInflation } from '../insights.js';
@@ -10,7 +10,7 @@ import { fifoLots, fifoStopaj, lotsMatchUnits } from '../tax.js';
 import { isTurkishMarketClosed } from '../holidays.js';
 import {
   transactions, removeTransaction, daysSinceBackup, getMidasAccountSnapshot, valueHistory,
-  recordPortfolioValue, recordMonthlySnapshot, setPortfolioValue, removePortfolioValue, cashflows,
+  recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, setPortfolioValue, removePortfolioValue, cashflows,
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
   confirmPendingCashflow, rejectPendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
@@ -309,8 +309,18 @@ export function renderPanel(ctx) {
         onclick: () => navigate('islemler'),
       }, 'Midas’tan yeniden oku')));
   }
+  // Kaydın hangi fiyatlarla yazıldığı: TL fiyatlı fon ve BIST hisseleri (gün kapanınca kesin fiyatla düzeltilir).
+  const valueBasis = Object.fromEntries(snapshotPositions
+    .filter((row) => !row.frozen && !row.priceFromMidasBecauseStale && !row.midasCryptoSnapshot
+      && (row.currency || 'TRY') === 'TRY' && row.units > 0 && isNum(row.price) && row.price > 0)
+    .map((row) => [row.code, [row.units, row.price]]));
   if (hasMidasTotal && midasSnapshotComplete) {
-    recordPortfolioValue(todayInIstanbul(), calcTotal);
+    recordPortfolioValue(todayInIstanbul(), calcTotal, valueBasis);
+    const settled = settleRecordedValues(todayInIstanbul(), (code, date) => {
+      const index = DB.indexOf.get(date);
+      return index === undefined ? null : exactPriceAtIndex(cachedHistory(code), index);
+    });
+    if (settled.length) console.info('Geçmiş gün kayıtları kesin fiyatla düzeltildi', settled);
     // Aylık rapor için ayın son pozisyon fotoğrafı (ay boyunca güncellenir); tasfiyedekiler hariç.
     recordMonthlySnapshot(todayInIstanbul(), {
       total: calcTotal,
@@ -674,7 +684,7 @@ export function renderPanel(ctx) {
   // Midas hesabında grafik yalnızca hesaba kaydedilen günlük toplamlardan
   // çizilir: kayıt ilk Midas toplamının alındığı günden başlar ve her gün eklenir.
   // Midas yoksa işlem kayıtlarından modellenen geçmiş kullanılır.
-  if (hasMidasTotal && midasSnapshotComplete) recordPortfolioValue(todayInIstanbul(), calcTotal);
+  if (hasMidasTotal && midasSnapshotComplete) recordPortfolioValue(todayInIstanbul(), calcTotal, valueBasis);
   const storedValues = valueHistory();
   const chartDates = hasMidasTotal
     ? Object.keys(storedValues).filter((date) => isNum(storedValues[date])).sort()
