@@ -993,7 +993,10 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
     if (!fills.length) {
       // Bugünkü işlem kaydı yok ama Midas adedi gün başına göre artmış: yeni adetler bugün
       // alınmıştır; günlük kazançları alış maliyetinden (Midas maliyet artışı) hesaplanır.
-      const open = openingRows?.[row.code];
+      // Gün başında hiç olmayan (bugün ilk kez alınan) varlık: açılış adedi 0, maliyeti 0. Yoksa
+      // dünkü kapanıştan bugüne bütün hareketi kazanç sayılıyordu (Aralık 2026, AKSA).
+      const open = openingRows?.[row.code]
+        || (openingRows && !row.midasCryptoSnapshot ? { units: 0, midasCost: 0 } : null);
       const now = row.dailyUnitPriceNowTRY;
       const prev = row.dailyUnitPricePrevTRY;
       const purchasePL = Number.isFinite(row.purchasePLTRY) ? row.purchasePLTRY : row.totalPLTRY;

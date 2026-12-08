@@ -92,6 +92,22 @@ test('Bugün alınan adetlerin günlük kazancı alış maliyetinden hesaplanır
   near(assert, result.total, expected, 1e-4);
 });
 
+test('Bugün ilk kez alınan hissenin günlük kazancı dünkü kapanıştan değil alış maliyetinden', () => {
+  // Dün kapanış 9,90; bugün 1.000 adet 10,09'dan alındı, şimdi 10,13 (emir henüz okunmadı).
+  const row = {
+    code: 'YENI', units: 1000, price: 10.13, currency: 'TRY',
+    dailyUnitPriceNowTRY: 10.13, dailyUnitPricePrevTRY: 9.9, dailyPLTRY: 230,
+    marketValueTRY: 10130, totalPLTRY: 1000 * (10.13 - 10.09),
+  };
+  const result = applyDailyMarketTransactions([row], [], '2026-12-08', {
+    openingRows: { FON: { units: 10, midasCost: 50 } },
+  });
+  near(assert, result.rows[0].dailyPLTRY, 40, 1e-6);
+  // Gün başı bilinmiyorsa (eski tarama) eskisi gibi dokunulmaz.
+  const unknown = applyDailyMarketTransactions([row], [], '2026-12-08', { openingRows: null });
+  near(assert, unknown.rows[0].dailyPLTRY, 230, 1e-6);
+});
+
 test('Gerçek getiri: ilk günün para girişi getiriyi bozmaz, sonraki giriş kâr sayılmaz', () => {
   const history = { '2026-11-03': 100000, '2026-11-04': 101000, '2026-11-05': 103020 };
   const flows = [{ date: '2026-11-03', amount: 5000 }, { date: '2026-11-05', amount: 1000 }];
