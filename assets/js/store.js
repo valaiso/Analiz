@@ -4,7 +4,7 @@
    Supabase'e eşitlenir. Midas içe aktarımları ayrı anahtarda yerel tutulur. */
 
 const KEY = 'tefas-portfoy-v1';
-// Midas'tan içe aktarılan işlemler yerel kalır; getState() / Supabase durumuna girmez.
+// Midas'tan içe aktarılan işlemler yerel kalır; hesaba yalnızca sade kopyaları (midasTxCloud) yazılır.
 const MIDAS_KEY = 'tefas-midas-import-v1';
 const MIDAS_SNAPSHOT_KEY = 'tefas-midas-account-snapshot-v1';
 const GENERIC_CRYPTO_CODES = new Set(['KRIPTO', 'CRYPTO', 'COIN', 'COINS']);
@@ -276,12 +276,44 @@ function adoptCloudLiveQuotes() {
   return true;
 }
 
+/**
+ * Midas alış/satışlarının sade kopyası (tarih, kod, adet, fiyat, komisyon)
+ * hesaba eşitlenen duruma yazılır: Temettü Takvimi ETF'lerin adetlerini ve
+ * gerçek alış maliyetini buradan alır. Ham kayıtlar yine yalnızca bu tarayıcıdadır.
+ * Midas kaydı olmayan cihaz (telefon) hesaptaki kopyaya dokunmaz.
+ */
+function midasTxForCloud() {
+  return withoutPhantomFills(midasTx)
+    .filter((tx) => tx.date && tx.code && tx.units > 0 && tx.price > 0)
+    .map((tx) => ({
+      date: tx.date, time: tx.time || '', code: tx.code, type: tx.type === 'SAT' ? 'SAT' : 'AL',
+      units: tx.units, price: tx.price, fee: Number(tx.fee || 0), currency: tx.currency || '',
+    }));
+}
+
+function refreshMidasTxCloud() {
+  if (!midasTx.length) return false;
+  const next = midasTxForCloud();
+  if (JSON.stringify(next) === JSON.stringify(state.midasTxCloud || null)) return false;
+  state.midasTxCloud = next;
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (err) { console.error('Kaydedilemedi', err); }
+  return true;
+}
+
+/** Bulut durumu yüklendikten sonra çağrılır: hesaptaki Midas işlem kopyası eksik ya da eskiyse günceller. */
+export function ensureMidasTxSynced() {
+  const changed = refreshMidasTxCloud();
+  if (changed) listeners.forEach((fn) => fn(state));
+  return changed;
+}
+
 function persistMidasTransactions() {
   try {
     localStorage.setItem(MIDAS_KEY, JSON.stringify(midasTx));
   } catch (err) {
     console.error('Midas işlemleri bu tarayıcıya kaydedilemedi', err);
   }
+  refreshMidasTxCloud();
   listeners.forEach((fn) => fn(state));
 }
 
@@ -940,7 +972,7 @@ export function isStoredMidasTransaction(row) {
   return midasTx.some((tx) => transactionCoreFingerprint(tx) === core);
 }
 
-/** Midas işlemlerini ayrı localStorage anahtarında saklar; Supabase state'ine eklemez. */
+/** Midas işlemlerini ayrı localStorage anahtarında saklar; hesaba yalnızca sade kopyaları gider. */
 export function addMidasTransactions(rows) {
   const manualFingerprints = new Set(state.tx.map(transactionFingerprint));
   const importedById = new Map(midasTx.filter((t) => t.sourceId).map((t) => [t.sourceId, t]));
@@ -1299,6 +1331,8 @@ export function importJSON(text, mode = 'replace') {
   if (Array.isArray(parsed.midasTx)) midasTx = parsed.midasTx;
   adoptCloudMidasSnapshot();
   adoptCloudLiveQuotes();
+  // Midas kayıtları bu tarayıcıdaysa hesaptaki kopya buradakiyle aynı tutulur.
+  if (!Array.isArray(parsed.midasTx)) refreshMidasTxCloud();
   persist();
   if (Array.isArray(parsed.midasTx)) persistMidasTransactions();
   return state.tx.length;

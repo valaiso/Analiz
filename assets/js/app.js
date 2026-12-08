@@ -6,7 +6,7 @@ import { analyze } from './portfolio.js';
 import {
   transactions,
   settings, setSetting, subscribe, getState, importJSON, getMidasAccountSnapshot,
-  saveMidasLiveQuotes, ensureMidasPositionsSynced, cleanupStoredData, allTransactions, trackingStart, fillValueGaps,
+  saveMidasLiveQuotes, ensureMidasPositionsSynced, ensureMidasTxSynced, cleanupStoredData, allTransactions, trackingStart, fillValueGaps,
 } from './store.js';
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
 import { holidayName } from './holidays.js';
@@ -304,6 +304,8 @@ async function startAuthenticatedSession(user) {
       await fillServerValueGaps(user.id);
       // Günlük bildirim için son Midas adetleri hesaba yüklenir.
       ensureMidasPositionsSynced();
+      // Temettü Takvimi'nin ETF maliyetleri için Midas işlemlerinin sade kopyası hesaba yazılır.
+      ensureMidasTxSynced();
       void syncPushSubscription().catch(() => {});
       await loadCore();
       // Yayımlanmış veri yüklendikten sonra: kopya ve gereksiz kayıtlar silinir.
