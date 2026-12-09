@@ -5,7 +5,7 @@ import { loadCore, loadHistories, refreshData, DB, cleanupLocalMarketAssets } fr
 import { analyze } from './portfolio.js';
 import {
   transactions,
-  settings, setSetting, subscribe, getState, importJSON, getMidasAccountSnapshot,
+  settings, setSetting, subscribe, getState, importJSON, mergeBondsFrom, getMidasAccountSnapshot,
   saveMidasLiveQuotes, ensureMidasPositionsSynced, ensureMidasTxSynced, cleanupStoredData, allTransactions, trackingStart, fillValueGaps,
 } from './store.js';
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
@@ -216,10 +216,29 @@ async function writeCloudState(snapshot) {
   lastCloudUpdatedAt = data.updated_at;
 }
 
+/** Buluttaki durumu uygular; bu cihazda olup bulutta olmayan tahviller korunur (bkz. mergeBondsFrom). */
 function applyCloudState(remoteState) {
   applyingCloudState = true;
+  let keptLocal = false;
   try {
+    const local = getState();
+    const localBonds = { bonds: local.bonds, deletedBondIds: local.deletedBondIds };
     importJSON(JSON.stringify(remoteState), 'replace');
+    keptLocal = mergeBondsFrom(localBonds);
+  } finally {
+    applyingCloudState = false;
+  }
+  // Bulut eski bir yazımla tahvili kaybetmişse, korunan tahvil buluta geri yazılır.
+  if (keptLocal) scheduleCloudSave();
+}
+
+/** Yazmadan önce: başka bir cihaz bu arada yazdıysa onun tahvilleri bu cihaza eklenir. */
+async function mergeNewerCloudRecords() {
+  const remote = await readCloudState(sessionUser.id);
+  if (!remote?.updated_at || remote.updated_at === lastCloudUpdatedAt) return false;
+  applyingCloudState = true;
+  try {
+    return mergeBondsFrom(remote.state_json);
   } finally {
     applyingCloudState = false;
   }
@@ -227,11 +246,16 @@ function applyCloudState(remoteState) {
 
 async function enqueueCloudSave() {
   if (!sessionUser || !cloudReady || applyingCloudState) return;
-  const snapshot = JSON.parse(JSON.stringify(getState()));
+  let merged = false;
   // Bir başarısız ağ yazımı sıradaki eşitlemeleri kilitlemesin.
-  saveQueue = saveQueue.catch(() => {}).then(() => writeCloudState(snapshot));
+  saveQueue = saveQueue.catch(() => {}).then(async () => {
+    merged = await mergeNewerCloudRecords();
+    await writeCloudState(JSON.parse(JSON.stringify(getState())));
+  });
   try {
     await saveQueue;
+    // Başka cihazdan gelen tahvil eklendiyse ekran yenilenir.
+    if (merged) await render();
   } catch (error) {
     console.error('Bulut eşitleme hatası', error);
     toast('Cihaza kaydedildi; buluta eşitlenemedi. İnterneti kontrol et.');

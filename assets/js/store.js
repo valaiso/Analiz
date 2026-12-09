@@ -839,10 +839,12 @@ export function manualCashflowsBetween(from, to) {
 // Bankadan alınan tahviller elle (dekont yapıştırarak) eklenir; Midas'la ilgisi yoktur.
 // Yalnızca dekonttan okunan tahvil bilgileri saklanır (müşteri no, IBAN vb. saklanmaz).
 export const bonds = () => (Array.isArray(state.bonds) ? state.bonds : []);
+const deletedBondIds = () => (Array.isArray(state.deletedBondIds) ? state.deletedBondIds : []);
+const sortBonds = (list) => list.sort((a, b) => String(a.buyDate).localeCompare(String(b.buyDate)));
 
 export function addBond(bond) {
   if (!bond?.isin || !(bond.nominal > 0) || !(bond.paid > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(bond.buyDate))) return null;
-  const record = { ...bond, id: uid(), coupons: Array.isArray(bond.coupons) ? bond.coupons : [] };
+  const record = { ...bond, id: uid(), coupons: Array.isArray(bond.coupons) ? bond.coupons : [], updatedAt: Date.now() };
   state.bonds = [...bonds(), record].sort((a, b) => a.buyDate.localeCompare(b.buyDate));
   persist();
   return record;
@@ -852,7 +854,7 @@ export function updateBond(id, patch) {
   let found = null;
   state.bonds = bonds().map((bond) => {
     if (bond.id !== id) return bond;
-    found = { ...bond, ...patch };
+    found = { ...bond, ...patch, updatedAt: Date.now() };
     return found;
   });
   if (found) persist();
@@ -862,7 +864,37 @@ export function updateBond(id, patch) {
 export function removeBond(id) {
   const before = bonds().length;
   state.bonds = bonds().filter((bond) => bond.id !== id);
-  if (state.bonds.length !== before) persist();
+  if (state.bonds.length === before) return;
+  // Silinen tahvil, eski kaydı tutan başka bir cihazdan geri gelmesin diye hatırlanır.
+  state.deletedBondIds = [...deletedBondIds(), id].slice(-200);
+  persist();
+}
+
+/**
+ * Bulut her kayıtta portföyün tamamını tek parça yazar; eski durumu tutan başka bir cihaz (ör. arka
+ * planda açık kalan sekme) yazınca öbür cihazda eklenen tahvil kayboluyordu. Tahviller kayıt kayıt
+ * birleştirilir: diğer taraftaki yeni tahvil eklenir, iki tarafta da olanın son değiştirileni kalır,
+ * bir tarafta silinen iki tarafta da silinir. Bir şey değiştiyse true döner.
+ */
+export function mergeBondsFrom(other) {
+  const otherBonds = Array.isArray(other?.bonds) ? other.bonds.filter((bond) => bond?.id) : [];
+  const otherDeleted = Array.isArray(other?.deletedBondIds) ? other.deletedBondIds : [];
+  const deleted = new Set([...deletedBondIds(), ...otherDeleted]);
+  const merged = new Map(bonds().filter((bond) => !deleted.has(bond.id)).map((bond) => [bond.id, bond]));
+  for (const bond of otherBonds) {
+    if (deleted.has(bond.id)) continue;
+    const mine = merged.get(bond.id);
+    if (!mine || Number(bond.updatedAt || 0) > Number(mine.updatedAt || 0)) merged.set(bond.id, bond);
+  }
+  const next = sortBonds([...merged.values()]);
+  const nextDeleted = [...deleted].slice(-200);
+  const changed = JSON.stringify(next) !== JSON.stringify(bonds())
+    || nextDeleted.length !== deletedBondIds().length;
+  if (!changed) return false;
+  state.bonds = next;
+  state.deletedBondIds = nextDeleted;
+  persist();
+  return true;
 }
 
 /* --------------------------------------------------------------- temettüler */
