@@ -55,10 +55,14 @@ const LABELS = [
 ];
 const LABEL_RE = new RegExp(`(?:^|[\\s|])(${LABELS.map((l) => l.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})\\s*:`, 'gu');
 
+// Web sayfasından ya da PDF'ten kopyalanan metinde boşluklar "bölünmez boşluk" gibi farklı
+// karakterler olabilir; hepsi normal boşluğa çevrilir.
+const cleanText = (text) => String(text || '').normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000\ufeff]/g, ' ');
+
 /** Dekont metnindeki "ALAN : değer" çiftleri (aynı satırda iki sütun olabilir). */
 export function receiptFields(text) {
   const fields = {};
-  for (const line of String(text || '').normalize('NFC').split(/\r?\n/)) {
+  for (const line of cleanText(text).split(/\r?\n/)) {
     const hits = [...line.matchAll(LABEL_RE)];
     hits.forEach((hit, i) => {
       const start = hit.index + hit[0].length;
@@ -86,18 +90,20 @@ const currencyOf = (text) => {
  */
 export function parseBondReceipt(text) {
   const f = receiptFields(text);
-  const raw = String(text || '').normalize('NFC');
+  const raw = cleanText(text);
   const isin = (f['ISIN KODU'] || raw).match(/\b([A-Z]{2}[A-Z0-9]{9}\d)\b/)?.[1] || null;
   if (!isin) return null;
   const description = String(f['AÇIKLAMA'] || '').toLocaleUpperCase('tr');
   const action = String(f['İŞLEM TİPİ'] || '').toLocaleUpperCase('tr');
   const isCoupon = Boolean(f['HESABA GEÇEN NET KUPON TUTARI'] || f['HESABA GEÇEN BRÜT KUPON TUTARI']) || /KUPON/.test(description);
   let type = null;
-  if (isCoupon) type = 'kupon';
+  // Vade (anapara) ödemesi: tahvil vade gününde zaten kapanır; kupon sanılıp anapara kupon yazılmasın.
+  if (/ANAPARA/.test(description + action) || (/İTFA/.test(action) && !isCoupon)) type = 'itfa';
+  else if (isCoupon) type = 'kupon';
   // Banka gözünden yazılır: "PORTFÖYDEN SATIŞ" = banka sattı, müşteri aldı.
   else if (/PORTFÖYDEN|MÜŞTERİYE|ALIM|^ALIŞ/.test(action)) type = 'alis';
   else if (/PORTFÖYE|MÜŞTERİDEN|SATIM|^SATIŞ/.test(action)) type = 'satis';
-  else if (/İTFA/.test(description + action)) type = 'itfa';
+  else if (/İTFA/.test(description)) type = 'itfa';
   const [seq, count] = String(f['KUPON SIRASI/TOP.KUPON ADET'] || '').split('/').map((v) => parseTrNumber(v));
   const name = [f['İHRAÇÇI'] || f['İHRAÇ EDEN'], f['TİPİ']].filter(Boolean).join(' ')
     .replace(/İ/g, 'i').toLowerCase().replace(/(^|\s)\S/g, (c) => c.toLocaleUpperCase('tr')) || isin;
@@ -109,7 +115,7 @@ export function parseBondReceipt(text) {
     currency: currencyOf(f['PARA BİRİMİ'] || f['DÖVİZ CİNSİ']) || (isin.startsWith('TR') ? 'TRY' : null),
     nominal: parseTrNumber(f['NOMİNAL']),
     date: parseTrDate(f['VALÖR']) || parseTrDate(f['İŞLEM TARİHİ']) || parseTrDate(description),
-    amount: type === 'kupon' ? couponAmount : parseTrNumber(f['İŞLEM TUTARI']),
+    amount: type === 'kupon' ? couponAmount : parseTrNumber(f['İŞLEM TUTARI']) ?? (type === 'itfa' ? couponAmount : null),
     cleanPrice: parseTrNumber(f['TEMİZ FİYAT']),
     dirtyPrice: parseTrNumber(f['KİRLİ FİYAT']),
     yieldPct: parseTrNumber(f['FAİZ ORANI']),

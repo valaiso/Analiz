@@ -91,3 +91,21 @@ test('Dolar tahvil: 6 aylık kupon, değer o günün dolar kuruyla TL', () => {
   near(b.bondValueNative(bond, '2030-02-01'), 990);
   assert.ok(b.bondYield(bond) > 0.05);
 });
+
+test('Web sayfasından kopyalanan dekont (bölünmez boşluklu) da okunur', () => {
+  const r = b.parseBondReceipt(ALIS.replace(/ /g, '\u00a0'));
+  assert.equal(r.type, 'alis');
+  assert.equal(r.amount, 2100);
+  assert.equal(r.maturity, '2031-12-29');
+});
+
+test('Vade (anapara) dekontu kupon sanılmaz', () => {
+  const itfa = `TİPİ                :DEVLET TAHVILI                         KUPON SIRASI/TOP.KUPON ADET    :4/4
+ISIN KODU           :TRT010199T11                           NOMİNAL                        :2.000
+DÖVİZ CİNSİ         :TL                                     HESABA GEÇEN NET KUPON TUTARI  :2.300,00 TL
+VALÖR :29/12/2031
+AÇIKLAMA:TRT010199T11 KUPON VE ANAPARA İTFA 29/12/2031 /`;
+  const r = b.parseBondReceipt(itfa);
+  assert.equal(r.type, 'itfa');
+  assert.equal(r.date, '2031-12-29');
+});

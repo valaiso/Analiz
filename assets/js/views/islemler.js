@@ -762,7 +762,7 @@ function bondSection(ctx, kind) {
   const addButton = h('button', { class: 'btn btn-primary', type: 'button', disabled: true }, 'Ekle');
   let pending = null;
   const sym = (currency) => (currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '₺');
-  const amountText = (value, currency) => (currency === 'TRY' || !currency ? tl(value) : `${sym(currency)}${money(value)}`);
+  const amountText = (value, currency) => (currency === 'TRY' || !currency ? tl(value) : `${sym(currency)}${money(value, 2)}`);
   const read = () => {
     pending = null;
     addButton.disabled = true;
@@ -799,8 +799,14 @@ function bondSection(ctx, kind) {
       if (!receipt.date || !(receipt.amount > 0)) { preview.textContent = 'Satış tarihi ya da tutarı okunamadı.'; return; }
       pending = () => updateBond(existing.id, { sale: { date: receipt.date, amount: receipt.amount } });
       preview.textContent = `Satış: ${receipt.isin} · ${fmtDate(receipt.date)} · ${amountText(receipt.amount, existing.currency)}`;
+    } else if (receipt.type === 'itfa') {
+      // Vade ödemesi ayrıca kaydedilmez: tahvil vade gününde kendiliğinden kapanır, anapara bankaya geçmiş sayılır.
+      preview.textContent = existing
+        ? `Vade ödemesi: ${receipt.isin}${receipt.date ? ` · ${fmtDate(receipt.date)}` : ''}. Tahvil vade gününde kendiliğinden kapanır; ayrıca eklemeye gerek yok.`
+        : `Vade ödemesi: ${receipt.isin}. Bu tahvilin alışı ekli değil; eklemeye gerek yok.`;
+      return;
     } else {
-      preview.textContent = 'Dekontun türü (alış, kupon, satış) anlaşılamadı.';
+      preview.textContent = 'Dekontun türü (alış, kupon, satış, vade) anlaşılamadı.';
       return;
     }
     addButton.disabled = false;
