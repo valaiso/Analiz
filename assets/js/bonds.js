@@ -9,7 +9,7 @@
    günü değerin düşmesi zarar görünmez, getiri doğru kalır. */
 
 import { DB, indexForDate, usdTryAtIndex, eurTryAtIndex } from './data.js';
-import { bonds, valueHistory, cashflows } from './store.js';
+import { bonds, valueHistory, cashflows, settings } from './store.js';
 
 const DAY_MS = 86400000;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -172,6 +172,26 @@ export function inferCouponRate({ cleanPrice, dirtyPrice, issueDate, maturity, b
   return round(accrued * period / elapsed, 3);
 }
 
+/* ------------------------------------------------------------ kupon stopajı */
+
+// Bireysel yatırımcıda TL devlet tahvili kuponunda stopaj, Cumhurbaşkanı kararıyla bu güne kadar %0.
+// Karar uzatılırsa bu tarih ilerletilir; uzatılmazsa sonraki kuponlara Ayarlar'daki oran uygulanır.
+export const BOND_TAX_DECISION_UNTIL = '2026-12-31';
+
+/** TL tahvil kuponundan o gün kesilecek stopaj (%). Eurobond kuponunda stopaj kesilmez (beyan edilir). */
+export function couponTaxPct(bond, date) {
+  if (!bond || (bond.currency || 'TRY') !== 'TRY' || !(String(date || '') > BOND_TAX_DECISION_UNTIL)) return 0;
+  const pct = Number(settings()?.bondCouponTaxPct);
+  return Number.isFinite(pct) && pct > 0 ? Math.min(pct, 100) : 0;
+}
+
+/** Ocak hatırlatması: karar süresi dolduysa ve elde TL tahvil varsa, kullanıcı "kontrol ettim" diyene kadar. */
+export function bondTaxReminderDue(today, list = null) {
+  if (!(String(today || '') > BOND_TAX_DECISION_UNTIL)) return false;
+  if (settings()?.bondTaxReminderDone === BOND_TAX_DECISION_UNTIL) return false;
+  return (list || bonds()).some((bond) => (bond?.currency || 'TRY') === 'TRY' && bond?.maturity && bondEndDate(bond) > today);
+}
+
 /** Tahvilin alıştan sonraki ödemeleri: [{ date, amount, kind: 'kupon'|'anapara' }] (tahvilin para biriminde). */
 export function bondCashflows(bond) {
   if (!bond || !(bond.nominal > 0) || !ISO.test(bond.maturity || '')) return [];
@@ -180,9 +200,10 @@ export function bondCashflows(bond) {
   const flows = [];
   for (const date of couponDates(bond)) {
     if (date <= bond.buyDate) continue;
-    // Gerçekleşen kupon dekontu varsa onun günü ve tutarı kullanılır.
+    // Gerçekleşen kupon dekontu varsa onun günü ve hesaba geçen (net) tutarı kullanılır;
+    // yoksa kupon, o günkü stopaj düşülerek tahmin edilir.
     const actual = received.find((c) => Math.abs(daysBetween(c.date, date)) <= 7);
-    flows.push({ date: actual?.date || date, amount: actual?.amount ?? coupon, kind: 'kupon' });
+    flows.push({ date: actual?.date || date, amount: actual?.amount ?? coupon * (1 - couponTaxPct(bond, date) / 100), kind: 'kupon' });
   }
   flows.push({ date: bond.maturity, amount: bond.nominal, kind: 'anapara' });
   // Vadeden önce satıldıysa: satış gününden sonraki ödemeler yok, yerine satış tutarı.
@@ -196,28 +217,49 @@ export function bondCashflows(bond) {
 /** Tahvilin bittiği gün: satış ya da vade. */
 export const bondEndDate = (bond) => (bond?.sale?.date && bond.sale.date < bond.maturity ? bond.sale.date : bond?.maturity);
 
-/** Ödenen tutarı kalan ödemelere eşitleyen yıllık getiri (bileşik, 365 gün). */
-export function bondYield(bond) {
-  const flows = bondCashflows(bond).filter((f) => f.date > bond.buyDate);
-  if (!flows.length || !(bond.paid > 0)) return null;
-  const pv = (rate) => flows.reduce((sum, f) => sum + f.amount / (1 + rate) ** (daysBetween(bond.buyDate, f.date) / 365), 0);
+/** `from` günündeki fiyatı o günden sonraki ödemelere eşitleyen yıllık getiri (bileşik, 365 gün). */
+function solveYield(flows, from, price) {
+  const ahead = flows.filter((f) => f.date > from);
+  if (!ahead.length || !(price > 0)) return null;
+  const pv = (rate) => ahead.reduce((sum, f) => sum + f.amount / (1 + rate) ** (daysBetween(from, f.date) / 365), 0);
   let low = -0.95;
   let high = 20;
-  if (pv(low) < bond.paid || pv(high) > bond.paid) return null;
+  if (pv(low) < price || pv(high) > price) return null;
   for (let i = 0; i < 200; i += 1) {
     const mid = (low + high) / 2;
-    if (pv(mid) > bond.paid) low = mid; else high = mid;
+    if (pv(mid) > price) low = mid; else high = mid;
   }
   return (low + high) / 2;
 }
 
-/** Tahvilin o günkü değeri (kendi para biriminde): kalan ödemelerin bugüne indirilmiş toplamı. */
+/** Ödenen tutarı kalan ödemelere eşitleyen yıllık getiri (bileşik, 365 gün). */
+export function bondYield(bond) {
+  return solveYield(bondCashflows(bond), bond.buyDate, bond.paid);
+}
+
+/** Bankanın portföy tablosundan kaydedilen, o güne kadarki son piyasa değeri: { date, value } (tahvilin para biriminde). */
+export function lastBondMark(bond, date) {
+  let found = null;
+  for (const mark of Array.isArray(bond?.marks) ? bond.marks : []) {
+    if (!ISO.test(mark?.date || '') || !(mark.value > 0) || mark.date > date || mark.date < bond.buyDate) continue;
+    if (!found || mark.date >= found.date) found = mark;
+  }
+  return found;
+}
+
+/**
+ * Tahvilin o günkü değeri (kendi para biriminde): kalan ödemelerin bugüne indirilmiş toplamı.
+ * Bankanın tablosundan piyasa değeri kaydedildiyse o günden sonra o değerin getirisiyle indirilir
+ * (kayıt günü değer bankadakiyle aynıdır); öncesinde alış dekontunun getirisi kullanılır.
+ */
 export function bondValueNative(bond, date) {
   if (!ISO.test(date || '') || date < bond.buyDate) return null;
   if (date >= bondEndDate(bond)) return 0;
-  const rate = bondYield(bond);
+  const flows = bondCashflows(bond);
+  const mark = lastBondMark(bond, date);
+  const rate = (mark && solveYield(flows, mark.date, mark.value)) ?? bondYield(bond);
   if (!Number.isFinite(rate)) return null;
-  return bondCashflows(bond).filter((f) => f.date > date)
+  return flows.filter((f) => f.date > date)
     .reduce((sum, f) => sum + f.amount / (1 + rate) ** (daysBetween(date, f.date) / 365), 0);
 }
 
@@ -314,4 +356,125 @@ export function bondFromReceipt(receipt, kind) {
     ?? (receipt.annualCouponRate > 0 && base.currency !== 'TRY' ? receipt.annualCouponRate / 2 : null)
     ?? inferCouponRate(base);
   return { ...base, couponRate: couponRate ?? 0 };
+}
+
+/* ------------------------------------------------------ bankanın portföy tablosu */
+
+/** O gün işlemiş (birikmiş) brüt kupon faizi, tahvilin para biriminde. */
+export function accruedInterest(bond, date) {
+  if (!(bond?.couponRate > 0) || !(bond.nominal > 0) || !ISO.test(date || '')) return 0;
+  const dates = couponDates(bond);
+  const next = dates.find((d) => d > date);
+  if (!next) return 0;
+  const previous = [...dates].reverse().find((d) => d <= date)
+    || (bond.currency === 'TRY' ? bond.issueDate : addMonths(next, -6));
+  if (!ISO.test(previous || '')) return 0;
+  const period = daysBetween(previous, next);
+  const elapsed = daysBetween(previous, date);
+  return period > 0 && elapsed >= 0 ? bond.nominal * bond.couponRate / 100 * elapsed / period : 0;
+}
+
+const ISIN_RE = /\b([A-Z]{2}[A-Z0-9]{9}\d)\b/g;
+const lowerTr = (text) => String(text || '').toLocaleLowerCase('tr').trim();
+// Sütun adları: piyasa değeri (tutar) ve piyasa fiyatı. Maliyet/alış sütunları kullanılmaz.
+const VALUE_HEAD = /(piyasa|güncel|değerleme|toplam|portföy|cari)\s*(değer|tutar)|^değer(i)?\b|^tutar\b/;
+const PRICE_HEAD = /(piyasa|güncel|değerleme|son|kapanış|cari)\s*fiyat|^fiyat\b/;
+const COST_HEAD = /maliyet|alış|alım|nominal|kupon|faiz|getiri|oran|vade|adet|kâr|kar\/zarar|zarar/;
+const isHead = (cell, re) => re.test(lowerTr(cell)) && !COST_HEAD.test(lowerTr(cell).replace(re, ''));
+
+/** Tablo satırı → hücreler: sekme, | ya da iki ve daha çok boşluk ayırır. */
+const cellsOf = (line) => String(line || '').split(/\t|\s*\|\s*|\s{2,}/).map((c) => c.trim()).filter(Boolean);
+
+/** Hücredeki sayı (Türkçe biçim). Tarih, yüzde ve ISIN sayı sayılmaz. */
+function cellNumber(cell) {
+  const text = String(cell || '').replace(/(?:TL|TRY|USD|EUR|[$€₺])/gi, '').trim();
+  if (!text || !/^[-+]?\d[\d.,\s]*$/.test(text) || /\d{1,2}[./-]\d{1,2}[./-]\d{4}/.test(text)) return null;
+  return parseTrNumber(text.replace(/\s/g, ''));
+}
+
+/**
+ * Bankanın portföy ekranından kopyalanan tablo: eldeki tahvillerin piyasa değeri okunur.
+ * Önce sütun adlarına (Piyasa Değeri / Piyasa Fiyatı) bakılır; bulunamazsa satırdaki sayılardan
+ * hesaplanan değere en yakın olan alınır. Değer temiz (işlemiş faizsiz) yazılmışsa faiz eklenir.
+ * Döner: [{ isin, currency, date, value, model, how, parts: [{ id, value }] }]
+ */
+export function parsePortfolioTable(text, list = null, date = istanbulToday()) {
+  const lines = cleanText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const codesOn = lines.map((line) => [...line.matchAll(ISIN_RE)].map((m) => m[1]));
+  const groups = new Map();
+  for (const bond of activeBonds(list)) {
+    if (!bond.isin || date < bond.buyDate || date >= bondEndDate(bond)) continue;
+    groups.set(bond.isin, [...(groups.get(bond.isin) || []), bond]);
+  }
+  const out = [];
+  for (const [isin, group] of groups) {
+    const at = codesOn.findIndex((codes) => codes.includes(isin));
+    if (at < 0) continue;
+    const nominal = group.reduce((sum, bond) => sum + bond.nominal, 0);
+    const model = group.reduce((sum, bond) => sum + (bondValueNative(bond, date) || 0), 0);
+    const accrued = group.reduce((sum, bond) => sum + accruedInterest(bond, date), 0);
+    if (!(model > 0) || !(nominal > 0)) continue;
+    let value = null;
+    let how = null;
+    // Değer temiz mi kirli mi bilinmez: hesaplanana hangisi yakınsa o (fark %40'tan büyükse alınmaz).
+    const tryValue = (raw, label) => {
+      if (value !== null || !(raw > 0)) return;
+      const best = [raw, raw + accrued].reduce((a, b) => (Math.abs(b - model) < Math.abs(a - model) ? b : a));
+      if (best >= model * 0.6 && best <= model * 1.4) { value = best; how = label; }
+    };
+    const tryPrice = (raw, label) => { if (raw > 0) tryValue(raw * nominal / 100, label); };
+
+    let cells = cellsOf(lines[at]);
+    if (cells.length >= 3) {
+      // Tek satırlık tablo: üstteki aynı sütun sayılı başlık satırı.
+      for (let i = at - 1; i >= Math.max(0, at - 40); i -= 1) {
+        const head = cellsOf(lines[i]);
+        if (head.length !== cells.length || !head.some((c) => isHead(c, VALUE_HEAD) || isHead(c, PRICE_HEAD))) continue;
+        head.forEach((c, k) => { if (isHead(c, VALUE_HEAD)) tryValue(cellNumber(cells[k]), 'Piyasa değeri sütunu'); });
+        head.forEach((c, k) => { if (isHead(c, PRICE_HEAD)) tryPrice(cellNumber(cells[k]), 'Piyasa fiyatı sütunu'); });
+        break;
+      }
+    } else {
+      // Web sayfasından kopyada her hücre ayrı satırda olabilir: bir sonraki ISIN'e kadarki satırlar.
+      let end = at + 1;
+      while (end < lines.length && end - at < 30 && !codesOn[end].length) end += 1;
+      cells = lines.slice(at, end);
+    }
+    // "Piyasa Değeri" yazısının yanındaki ya da altındaki sayı.
+    cells.forEach((cell, k) => {
+      const [label, rest] = cell.split(/:(.*)/s);
+      const number = cellNumber(rest) ?? cellNumber(cells[k + 1]);
+      if (isHead(label, VALUE_HEAD)) tryValue(number, 'Piyasa değeri');
+    });
+    cells.forEach((cell, k) => {
+      const [label, rest] = cell.split(/:(.*)/s);
+      const number = cellNumber(rest) ?? cellNumber(cells[k + 1]);
+      if (isHead(label, PRICE_HEAD)) tryPrice(number, 'Piyasa fiyatı');
+    });
+    if (value === null) {
+      // Sütun adı yok: satırdaki sayılardan hesaplanana en yakın değer ya da fiyat (nominal ve ödenen tutar hariç).
+      const paid = group.reduce((sum, bond) => sum + (bond.paid || 0), 0);
+      const numbers = cells.flatMap((cell) => cell.split(/\s+(?=[-+]?\d)/)).map(cellNumber)
+        .filter((n) => n > 0 && Math.abs(n - nominal) > 1e-6 && Math.abs(n - paid) > 0.005 * paid);
+      const options = numbers.flatMap((n) => [n, n + accrued, n * nominal / 100, n * nominal / 100 + accrued])
+        .filter((v) => v >= model * 0.6 && v <= model * 1.4);
+      if (options.length) {
+        value = options.reduce((a, b) => (Math.abs(b - model) < Math.abs(a - model) ? b : a));
+        how = 'hesaplanana en yakın sayı';
+      }
+    }
+    if (value === null) continue;
+    value = round(value, 2);
+    out.push({
+      isin, currency: group[0].currency || 'TRY', date, value, model: round(model, 2), how,
+      parts: group.map((bond) => ({ id: bond.id, value: round(value * bond.nominal / nominal, 2) })),
+    });
+  }
+  return out;
+}
+
+/** Piyasa değeri kaydı eklenmiş tahvil listesi (aynı gün kaydı yenilenir; en çok 60 kayıt). */
+export function withMark(bond, mark) {
+  const marks = (Array.isArray(bond?.marks) ? bond.marks : []).filter((m) => m?.date !== mark.date);
+  return [...marks, { date: mark.date, value: mark.value }].sort((a, b) => a.date.localeCompare(b.date)).slice(-60);
 }

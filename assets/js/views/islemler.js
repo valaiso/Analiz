@@ -12,7 +12,9 @@ import {
   dividends, addDividend, removeDividend, cashflows, addManualCashflow, removeCashflow,
   bonds, addBond, updateBond, removeBond,
 } from '../store.js';
-import { parseBondReceipt, bondFromReceipt, bondValueNative, bondYield, bondCashflows } from '../bonds.js';
+import {
+  parseBondReceipt, bondFromReceipt, bondValueNative, bondYield, bondCashflows, parsePortfolioTable, withMark, lastBondMark,
+} from '../bonds.js';
 import { currentMidasPositions } from '../asset-groups.js';
 import { fundPicker, tonedSection } from './common.js';
 import { requestMidasHistory } from '../midas-import.js';
@@ -752,13 +754,14 @@ function dividendSection(ctx) {
  */
 function bondSection(ctx, kind) {
   const isEuro = kind === 'eurobond';
-  const today = new Date().toISOString().slice(0, 10);
+  // İstanbul günü: banka tablosundan bugün kaydedilen piyasa değeri gece yarısından sonra da görünsün.
+  const today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
   const textarea = h('textarea', {
     rows: 6, 'aria-label': isEuro ? 'Eurobond dekontu' : 'Tahvil dekontu',
-    placeholder: 'Bankadaki dekontun tamamını buraya yapıştır (alış, kupon ya da satış dekontu)',
+    placeholder: 'Bankadaki dekontun tamamını (alış, kupon ya da satış) ya da bankanın portföy tablosunu buraya yapıştır',
     style: 'width:100%;resize:vertical;font: .8rem var(--mono)',
   });
-  const preview = h('div', { class: 'hint' });
+  const preview = h('div', { class: 'hint', style: 'white-space:pre-line' });
   const addButton = h('button', { class: 'btn btn-primary', type: 'button', disabled: true }, 'Ekle');
   let pending = null;
   const sym = (currency) => (currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '₺');
@@ -766,9 +769,28 @@ function bondSection(ctx, kind) {
   const read = () => {
     pending = null;
     addButton.disabled = true;
+    addButton.textContent = 'Ekle';
     const text = textarea.value.trim();
     if (!text) { preview.textContent = ''; return; }
     const receipt = parseBondReceipt(text);
+    // Dekont değilse bankanın portföy tablosu olabilir: eldeki tahvillerin piyasa değeri okunur.
+    if (!receipt?.type) {
+      const quotes = parsePortfolioTable(text);
+      if (quotes.length) {
+        pending = () => quotes.every((quote) => quote.parts.every((part) => {
+          const bond = bonds().find((item) => item.id === part.id);
+          return bond && updateBond(bond.id, { marks: withMark(bond, { date: quote.date, value: part.value }) });
+        }));
+        preview.textContent = quotes.map((quote) => {
+          const diff = quote.value - quote.model;
+          return `Piyasa değeri: ${quote.isin} · ${amountText(quote.value, quote.currency)} (${quote.how}) · `
+            + `şu an hesaplanan ${amountText(quote.model, quote.currency)} · fark ${diff >= 0 ? '+' : '−'}${amountText(Math.abs(diff), quote.currency)}`;
+        }).join('\n') + '\nBankadaki “piyasa değeri” ile aynıysa kaydet; tahvil bugünden itibaren bu değerle hesaplanır.';
+        addButton.textContent = 'Piyasa değerini kaydet';
+        addButton.disabled = false;
+        return;
+      }
+    }
     if (!receipt) { preview.textContent = 'Dekontta ISIN kodu bulunamadı.'; return; }
     const existing = bonds().find((bond) => bond.isin === receipt.isin);
     if (receipt.type === 'alis') {
@@ -806,7 +828,7 @@ function bondSection(ctx, kind) {
         : `Vade ödemesi: ${receipt.isin}. Bu tahvilin alışı ekli değil; eklemeye gerek yok.`;
       return;
     } else {
-      preview.textContent = 'Dekontun türü (alış, kupon, satış, vade) anlaşılamadı.';
+      preview.textContent = 'Dekontun türü (alış, kupon, satış, vade) anlaşılamadı. Portföy tablosuysa eldeki tahvilin ISIN kodu ve piyasa değeri satırda olmalı.';
       return;
     }
     addButton.disabled = false;
@@ -816,7 +838,7 @@ function bondSection(ctx, kind) {
     if (!pending) return;
     const saved = pending();
     if (!saved) { toast('Kaydedilemedi; dekontu kontrol et'); return; }
-    toast('Tahvil kaydı güncellendi');
+    toast(addButton.textContent === 'Piyasa değerini kaydet' ? 'Piyasa değeri kaydedildi' : 'Tahvil kaydı güncellendi');
     ctx.refresh();
   });
 
@@ -829,9 +851,11 @@ function bondSection(ctx, kind) {
       const value = bondValueNative(bond, today);
       const rate = bondYield(bond);
       const next = bondCashflows(bond).find((flow) => flow.date > today);
+      const mark = lastBondMark(bond, today);
       return h('tr', {},
         h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
-          h('div', { class: 'dim', style: 'font-size:.76rem' }, `${bond.name || ''} · vade ${fmtDate(bond.maturity)}${bond.sale ? ` · ${fmtDate(bond.sale.date)} satıldı` : ''}`)),
+          h('div', { class: 'dim', style: 'font-size:.76rem' }, `${bond.name || ''} · vade ${fmtDate(bond.maturity)}${bond.sale ? ` · ${fmtDate(bond.sale.date)} satıldı` : ''}`
+            + (mark ? ` · piyasa değeri ${fmtDate(mark.date)} banka tablosundan` : ''))),
         h('td', {}, fmtUnits(bond.nominal)),
         h('td', {}, fmtDate(bond.buyDate)),
         h('td', {}, amountText(bond.paid, bond.currency)),
@@ -850,7 +874,8 @@ function bondSection(ctx, kind) {
     })))) : null;
   return tonedSection(isEuro ? 'indigo' : 'teal', isEuro ? '€' : '%', isEuro ? 'Eurobond' : 'Tahvil / Bono',
     `Bankadan aldığın ${isEuro ? 'eurobondun (USD/EUR)' : 'TL tahvil ve bononun'} dekontunu yapıştır; sistem okuyup ekler. `
-      + 'Değer dekonttaki faiz ve kuponla her gün hesaplanır. Alış günü ödenen para yatırılan para sayılır; kupon ve vade ödemeleri bankaya geçtiği için o gün çıkan para sayılır. '
+      + 'Değer dekonttaki faiz ve kuponla her gün hesaplanır; bankanın portföy tablosunu yapıştırırsan piyasa değeriyle güncellenir. '
+      + 'Alış günü ödenen para yatırılan para sayılır; kupon ve vade ödemeleri bankaya geçtiği için o gün çıkan para sayılır. '
       + 'Müşteri no, IBAN gibi bilgiler saklanmaz.',
     textarea, preview,
     h('div', { class: 'btn-row', style: 'justify-content:flex-end' }, addButton),

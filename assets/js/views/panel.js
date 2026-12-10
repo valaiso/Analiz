@@ -14,7 +14,7 @@ import {
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
   confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
-  bonds, settings,
+  bonds, settings, setSetting,
 } from '../store.js';
 import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, istanbulDay, scanTradesBetween } from '../scan-rebuild.js';
 import {
@@ -25,7 +25,7 @@ import {
 import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, rangeSelector, sortableTable, RANGES } from './common.js';
 import { goalSection } from './goal.js';
-import { portfolioHistory, portfolioFlows, bondsValueToday, bondValueTRY, bondYield, bondCashflows } from '../bonds.js';
+import { portfolioHistory, portfolioFlows, bondsValueToday, bondValueTRY, bondYield, bondCashflows, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
 
 /**
  * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
@@ -309,6 +309,18 @@ export function renderPanel(ctx) {
   ].filter(Boolean).map(([label, at]) => [label, (Date.now() - Date.parse(at)) / 86400000])
     .filter(([, days]) => Number.isFinite(days) && days >= MIDAS_STALE_DAYS);
   const oldestScanDays = midasScanAges.length ? Math.floor(Math.max(...midasScanAges.map(([, days]) => days))) : 0;
+  // Ocak hatırlatması: TL devlet tahvili kuponunda %0 stopaj kararının süresi doldu.
+  if (bondTaxReminderDue(todayInIstanbul())) {
+    root.append(h('div', { class: 'notice warn' },
+      `TL devlet tahvili kuponunda %0 stopaj kararı ${fmtDate(BOND_TAX_DECISION_UNTIL)} tarihinde sona erdi. `
+      + 'Kararın uzatılıp uzatılmadığına bak (banka ya da Resmî Gazete). Oran değiştiyse Ayarlar → Vergi’de yeni oranı yaz; '
+      + `sonraki kuponlar ve tahvilin değeri ona göre hesaplanır (şu an %${Number(settings().bondCouponTaxPct) || 0}). `,
+      h('button', { class: 'btn btn-sm', type: 'button', style: 'margin-left:6px', onclick: () => navigate('ayarlar') }, 'Ayarlara git'),
+      h('button', {
+        class: 'btn btn-sm', type: 'button', style: 'margin-left:6px',
+        onclick: () => setSetting('bondTaxReminderDone', BOND_TAX_DECISION_UNTIL),
+      }, 'Kontrol ettim')));
+  }
   if (oldestScanDays >= MIDAS_STALE_DAYS) {
     root.append(h('div', { class: 'notice warn' },
       `${midasScanAges.map(([label]) => label).join(' ve ')} son Midas taraması ${oldestScanDays} gün önce yapıldı. Fiyatlar güncel ama adet, ortalama maliyet ve nakit o günkü haliyle duruyor; `

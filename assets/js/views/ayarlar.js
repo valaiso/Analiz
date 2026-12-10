@@ -11,6 +11,7 @@ import {
 import { sectionCard, toneCard } from './common.js';
 import { lastDataChecks } from '../verify.js';
 import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, syncPushSubscription, registeredDeviceCount } from '../push.js';
+import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue } from '../bonds.js';
 
 /**
  * Sayıyı hem Türkçe hem İngilizce yazımdan okur.
@@ -248,6 +249,37 @@ export function renderAyarlar(ctx) {
   root.append(sectionCard('Görünüm', null,
     h('div', { class: 'form-grid' },
       h('div', { class: 'field' }, h('label', {}, 'Tema'), themeSel))));
+
+  /* ------------------------------------------------------------------------ vergi */
+
+  const istanbulToday = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+  const bondTaxInput = h('input', {
+    type: 'number', min: '0', max: '100', step: '0.5', inputmode: 'decimal',
+    value: String(Number(cfg.bondCouponTaxPct) || 0), 'aria-label': 'TL tahvil kupon stopajı (%)',
+  });
+  bondTaxInput.addEventListener('change', () => {
+    const value = Number(String(bondTaxInput.value).replace(',', '.'));
+    if (!Number.isFinite(value) || value < 0 || value > 100) {
+      bondTaxInput.value = String(Number(settings().bondCouponTaxPct) || 0);
+      toast('0 ile 100 arasında bir oran gir');
+      return;
+    }
+    // Oranı güncellemek Ocak hatırlatmasını da kapatır (kullanıcı kararı kontrol etmiş sayılır).
+    if (bondTaxReminderDue(istanbulToday)) setSetting('bondTaxReminderDone', BOND_TAX_DECISION_UNTIL);
+    setSetting('bondCouponTaxPct', value);
+    toast(`TL tahvil kupon stopajı %${value.toLocaleString('tr-TR')} olarak kaydedildi`);
+  });
+  root.append(sectionCard('Vergi', 'Tahvil kuponlarının değer ve getiri hesabında kullanılır',
+    bondTaxReminderDue(istanbulToday)
+      ? h('div', { class: 'notice warn', style: 'margin-bottom:12px' },
+        `%0 stopaj kararı ${fmtDate(BOND_TAX_DECISION_UNTIL)} tarihinde sona erdi; uzatıldıysa 0 bırakıp kaydet, değiştiyse yeni oranı yaz.`)
+      : null,
+    h('div', { class: 'form-grid' },
+      h('div', { class: 'field' }, h('label', {}, 'TL tahvil/bono kupon stopajı (%)'), bondTaxInput,
+        h('div', { class: 'hint' },
+          `Bireysel yatırımcıda TL devlet tahvili kuponunda stopaj ${fmtDate(BOND_TAX_DECISION_UNTIL)} tarihine kadar %0. `
+          + 'Buraya yazdığın oran o tarihten sonra ödenecek kuponlara uygulanır; karar uzatılırsa 0 bırak. '
+          + 'Dekontunu eklediğin kuponda hesaba geçen net tutar kullanılır. Eurobond kuponunda stopaj kesilmez, beyan edilir.')))));
 
   /* -------------------------------------------------------------------- yedekleme */
 

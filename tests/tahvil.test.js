@@ -109,3 +109,85 @@ AÇIKLAMA:TRT010199T11 KUPON VE ANAPARA İTFA 29/12/2031 /`;
   assert.equal(r.type, 'itfa');
   assert.equal(r.date, '2031-12-29');
 });
+
+test('Kupon stopajı ayarı: yalnızca karar tarihinden sonraki TL kuponlarına uygulanır; dekontlu kupon ve eurobond etkilenmez', async () => {
+  const store = await import('../assets/js/store.js');
+  const bond = {
+    id: 'x', kind: 'tahvil', isin: 'TRT010199T11', currency: 'TRY', nominal: 1000, paid: 1000, couponRate: 10, couponCount: 4,
+    buyDate: '2026-06-01', issueDate: '2026-03-15', maturity: '2028-03-15',
+  };
+  const gross = () => b.bondCashflows(bond).filter((f) => f.kind === 'kupon').map((f) => [f.date, f.amount]);
+  assert.ok(gross().every(([, amount]) => amount === 100), 'varsayılan %0');
+  store.setSetting('bondCouponTaxPct', 10);
+  try {
+    for (const [date, amount] of gross()) near(amount, date > b.BOND_TAX_DECISION_UNTIL ? 90 : 100);
+    // Dekontu eklenmiş kupon: hesaba geçen tutar aynen kullanılır.
+    const withReceipt = { ...bond, coupons: [{ date: '2027-03-15', amount: 95 }] };
+    assert.equal(b.bondCashflows(withReceipt).find((f) => f.date === '2027-03-15').amount, 95);
+    // Eurobond (dövizli) kuponunda stopaj yok.
+    const euro = { ...bond, kind: 'eurobond', currency: 'USD' };
+    assert.ok(b.bondCashflows(euro).filter((f) => f.kind === 'kupon').every((f) => f.amount === 100));
+    // Hatırlatma: karar bitmeden yok; bittikten sonra TL tahvil varsa var, "kontrol ettim" sonrası yok.
+    assert.equal(b.bondTaxReminderDue('2026-12-10', [bond]), false);
+    assert.equal(b.bondTaxReminderDue('2027-01-02', [bond]), true);
+    assert.equal(b.bondTaxReminderDue('2027-01-02', [euro]), false);
+    store.setSetting('bondTaxReminderDone', b.BOND_TAX_DECISION_UNTIL);
+    assert.equal(b.bondTaxReminderDue('2027-01-02', [bond]), false);
+  } finally {
+    store.setSetting('bondCouponTaxPct', 0);
+    store.setSetting('bondTaxReminderDone', null);
+  }
+});
+
+test('Bankanın portföy tablosu: piyasa değeri sütundan, fiyattan (temizse faiz eklenir) ya da yakın sayıdan okunur', () => {
+  const bond = {
+    id: 't1', kind: 'tahvil', isin: 'TRT010199T11', currency: 'TRY', nominal: 2000, paid: 2100, couponRate: 15, couponCount: 4,
+    buyDate: '2030-03-02', issueDate: '2030-01-01', maturity: '2031-12-29',
+  };
+  const day = '2030-06-01';
+  const model = b.bondValueNative(bond, day);
+  const accrued = b.accruedInterest(bond, day);
+  assert.ok(model > 0 && accrued > 0);
+  const tr = (n, d = 2) => n.toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const market = Math.round(model * 0.98 * 100) / 100;
+
+  // Sekmeli tablo, başlıklı: Piyasa Değeri sütunu (maliyet sütunu karıştırılmaz).
+  const tab = `Kıymet\tISIN\tNominal\tMaliyet Tutarı\tPiyasa Değeri\nDevlet Tahvili\tTRT010199T11\t2.000\t${tr(2100)}\t${tr(market)}`;
+  let [q] = b.parsePortfolioTable(tab, [bond], day);
+  near(q.value, market);
+  assert.equal(q.how, 'Piyasa değeri sütunu');
+  assert.deepEqual(q.parts, [{ id: 't1', value: q.value }]);
+
+  // Yalnızca temiz piyasa fiyatı: değer = fiyat × nominal / 100 + işlemiş faiz.
+  const clean = (model * 1.01 - accrued) / 2000 * 100;
+  [q] = b.parsePortfolioTable(`ISIN  Nominal  Piyasa Fiyatı\nTRT010199T11  2.000  ${tr(clean, 5)}`, [bond], day);
+  near(q.value, clean * 20 + accrued, 0.05);
+
+  // Web sayfasından kopya: her hücre ayrı satırda.
+  [q] = b.parsePortfolioTable(`TRT010199T11\nNominal\n2.000\nPiyasa Değeri\n${tr(market)} TL\nTRT020299T22\nNominal\n5`, [bond], day);
+  near(q.value, market);
+
+  // Sütun adı yok: hesaplanana en yakın sayı (nominal ve ödenen tutar alınmaz).
+  [q] = b.parsePortfolioTable(`TRT010199T11 2.000 ${tr(2100)} ${tr(market)}`, [bond], day);
+  near(q.value, market);
+
+  // Eldeki tahvil tabloda yoksa ya da değer çok uzaksa okunmaz.
+  assert.deepEqual(b.parsePortfolioTable('TRT999999T99\t1\t2\t3', [bond], day), []);
+  assert.deepEqual(b.parsePortfolioTable(`ISIN\tPiyasa Değeri\nTRT010199T11\t${tr(model * 3)}`, [bond], day), []);
+});
+
+test('Piyasa değeri kaydı: o gün değer bankadakiyle aynı, öncesi dekont getirisiyle, vadede anapara', () => {
+  const bond = {
+    id: 't2', kind: 'tahvil', isin: 'TRT010199T11', currency: 'TRY', nominal: 2000, paid: 2100, couponRate: 15, couponCount: 4,
+    buyDate: '2030-03-02', issueDate: '2030-01-01', maturity: '2031-12-29',
+  };
+  const before = b.bondValueNative(bond, '2030-05-01');
+  const mark = { date: '2030-06-01', value: Math.round(b.bondValueNative(bond, '2030-06-01') * 0.97 * 100) / 100 };
+  const marked = { ...bond, marks: b.withMark(bond, mark) };
+  near(b.bondValueNative(marked, '2030-05-01'), before);
+  near(b.bondValueNative(marked, '2030-06-01'), mark.value);
+  assert.ok(b.bondValueNative(marked, '2030-06-02') < b.bondValueNative(bond, '2030-06-02'));
+  assert.equal(b.bondValueNative(marked, '2031-12-29'), 0);
+  // Aynı gün yeniden kaydedilirse eskisi yenilenir.
+  assert.equal(b.withMark(marked, { date: '2030-06-01', value: 1 }).length, 1);
+});
