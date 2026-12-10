@@ -3,7 +3,7 @@
 import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate, toast, confirmDialog } from '../util.js';
 import { DB, indexForDate, cachedHistory, exactPriceAtIndex } from '../data.js';
 import { lineChart, barChart } from '../charts.js';
-import { sliceLastDays } from '../portfolio.js';
+import { sliceLastDays, xirr } from '../portfolio.js';
 import { cashflowCalendar, realReturn, monthReturn, estimatedInflation } from '../insights.js';
 import { runDataChecks, isTefasFund } from '../verify.js';
 import { fifoLots, fifoStopaj, lotsMatchUnits } from '../tax.js';
@@ -60,6 +60,8 @@ function signedCurrency(value, currency = 'TRY') {
 let heroShowsTotal = false;
 // Gerçek getiri kutusu: sayfa açılınca son açıklanan TÜFE ayının getirisi; dokununca tüm zamanlar.
 let heroShowsAllTimeReal = false;
+// Özet bandındaki "ⓘ ayrıntı" açık mı (panel dakikada bir yeniden çizilince kapanmasın).
+let heroDetailsOpen = false;
 // Portföy grafiğinin seçimleri: site dakikada bir yeniden çizilince başa dönmesin.
 // Site açılınca son 1 hafta gösterilir; seçilen aralık oturum boyunca korunur.
 let savedChartRange = '1h';
@@ -616,6 +618,23 @@ export function renderPanel(ctx) {
     ? twoNotes(withDividends(`${short(real.startDate)} – bugün · ${cpi.text}`, dividendSum(real.startDate)),
       `${short(real.startDate).replace(/^0/, '')}’den beri · ${cpi.shortText}`)
     : 'ikinci kayıt gününden itibaren');
+  // Para ağırlıklı getiri (XIRR): ne zaman ne kadar para eklendiği/çekildiği de hesaba girer ("senin paranın" getirisi).
+  // Zaman ağırlıklı "Gerçek getiri" ise para hareketlerinden etkilenmez; ikisi birlikte okunur.
+  const moneyWeighted = (() => {
+    if (!real || !(real.startValue > 0) || !(liveEnd > 0) || real.dates.length < 2) return null;
+    const end = todayInIstanbul();
+    const flows = [{ date: real.startDate, amount: -real.startValue }];
+    for (const flow of portfolioFlows()) {
+      const amount = Number(flow.amount) || 0;
+      if (amount && flow.date > real.startDate && flow.date <= end) flows.push({ date: flow.date, amount: -amount });
+    }
+    flows.sort((a, b) => a.date.localeCompare(b.date));
+    flows.push({ date: end, amount: liveEnd });
+    const annual = xirr(flows);
+    const days = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${real.startDate}T12:00:00Z`)) / 86400000);
+    if (!isNum(annual) || !(days > 0)) return null;
+    return { annual, days, period: ((1 + annual / 100) ** (days / 365) - 1) * 100 };
+  })();
   const swapIcon = () => h('i', { class: 'hero-swap', 'aria-hidden': 'true' }, ' ⇄');
   // Dokununca iki görünüm arasında geçen özet kutusu (klavyede Enter/Boşluk).
   const heroToggle = (paint, flip) => {
@@ -651,25 +670,46 @@ export function renderPanel(ctx) {
       ? `Tüm zamanların gerçek getirisi; dokununca ${cpi.monthName} ayı`
       : `${cpi.monthName} ayının gerçek getirisi; dokununca tüm zamanlar`);
   }, () => { heroShowsAllTimeReal = !heroShowsAllTimeReal; });
-  // Kurumsal özet bandı: toplam değer ve günlük kazanç.
+  // Kurumsal özet bandı. Büyük rakam getiri ve kazancın hesaplandığı toplam (tasfiyedekiler hariç,
+  // tahvil dahil); Midas'ın gösterdiği toplam altında küçük yazılır. Uzun açıklamalar "ⓘ ayrıntı"da.
+  const showCalc = hasMidasTotal && (frozenValue > 0.5 || bondsNow > 0);
+  const heroDetails = hasMidasTotal ? h('details', {
+    class: 'hero-more', open: heroDetailsOpen || null,
+    ontoggle: (event) => { heroDetailsOpen = event.currentTarget.open; },
+  },
+  h('summary', {}, `ⓘ ayrıntı${dailyIncompleteHint || midasTotalPartial ? ' · bazı değerler kısmi' : ''}`),
+  h('p', {}, totalValueSub),
+  showCalc ? h('p', {}, `Getiri ve kazanç ${tl(portfolioTotal)} üzerinden hesaplanır`
+    + `${frozenValue > 0.5 ? ' (tasfiyedekiler hariç' : ' ('}${bondsNow > 0 ? `${frozenValue > 0.5 ? ', ' : ''}bankadaki tahvil dahil` : ''}).`) : null,
+  h('p', {}, `Günlük kazanç: ${dailyHint}`),
+  moneyWeighted ? h('p', {}, `Para ağırlıklı getiri (XIRR): ilk kayıttan (${fmtDate(real.startDate)}) bugüne, ne zaman ne kadar para `
+    + `eklediğin de hesaba girer; yıllık karşılığı ${pctSigned(moneyWeighted.annual)}. Gerçek getiri ise zaman ağırlıklıdır, `
+    + 'para eklemen ya da çekmen onu değiştirmez.') : null) : null;
   root.append(h('section', { class: 'hero' },
     h('div', {},
       h('span', { class: 'hero-eyebrow' }, `PORTFÖY ÖZETİ${snapshotTime ? ` · MİDAS ${snapshotTime}` : ''}`),
-      h('h2', {}, totalValueText),
-      // Üstteki Midas toplamı tasfiyedekileri içerir; getiri ve kazanç bu rakam üzerinden hesaplanır.
-      hasMidasTotal && (frozenValue > 0.5 || bondsNow > 0) ? h('div', { class: 'hero-calc' },
-        h('span', {}, 'Hesaplanan'), h('strong', {}, tl(portfolioTotal)),
-        h('em', {}, [frozenValue > 0.5 ? 'tasfiyedekiler hariç' : '', bondsNow > 0 ? `tahvil ${tl(bondsNow)} dahil` : '',
-          'getiri ve kazanç bunun üzerinden'].filter(Boolean).join(' · '))) : null,
-      h('p', {}, totalValueSub)),
+      h('h2', {}, showCalc ? tl(portfolioTotal) : totalValueText),
+      showCalc
+        ? h('p', { class: 'hero-sub' }, [`Midas toplamı ${totalValueText}`,
+          frozenValue > 0.5 ? `tasfiyede ${tl(frozenValue)} hariç` : '', bondsNow > 0 ? `tahvil ${tl(bondsNow)} dahil` : '']
+          .filter(Boolean).join(' · '))
+        : !hasMidasTotal ? h('p', {}, totalValueSub) : null),
     h('div', { class: 'hero-figures' },
       heroGainBox(),
       heroRealBox(),
+      h('div', { title: 'Para ağırlıklı getiri (XIRR): para eklediğin ya da çektiğin zamanlar da hesaba girer' },
+        h('span', {}, 'Para ağırlıklı getiri'),
+        h('strong', { class: heroTrend(moneyWeighted?.period) }, moneyWeighted ? pctSigned(moneyWeighted.period) : '—'),
+        h('em', {}, ...(moneyWeighted
+          ? twoNotes(`${short(real.startDate)} – bugün · XIRR${moneyWeighted.days >= 365 ? ` · yıllık ${pctSigned(moneyWeighted.annual)}` : ''}`,
+            `${short(real.startDate).replace(/^0/, '')}’den beri`)
+          : ['ikinci kayıt gününden itibaren']))),
       h('div', {},
         h('span', {}, 'Stopaj (tahmini)'),
         h('strong', {}, tl(stopajEstimate)),
         h('em', {}, 'satışta fon kârından')),
-      h('p', { class: 'hero-note' }, dailyHint))));
+      hasMidasTotal ? null : h('p', { class: 'hero-note' }, dailyHint)),
+    heroDetails));
 
   // Veri kontrolü: rakamlar kendi içinde ve kaynaklarla tutarlı mı? Sonuç Ayarlar'da gösterilir
   // (↻ Yenile ile tekrar çalışır).
