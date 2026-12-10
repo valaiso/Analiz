@@ -1,8 +1,9 @@
-"""Kiyaslama (benchmark) serileri: BIST 100, USD/TRY, gram altin, TUFE.
+"""Kiyaslama (benchmark) serileri: BIST 100, S&P 500, USD/TRY, gram altin, TUFE, TLREF, mevduat.
 
 Kaynaklar:
-  * Yahoo Finance chart API  -> XU100.IS, USDTRY=X, GC=F  (anahtar gerekmez)
-  * TCMB EVDS                -> TUFE (yalnizca EVDS_API_KEY tanimliysa)
+  * Borsa Istanbul           -> BIST 100 Getiri endeksi (XU100_CFNNTLTL, temettu dahil), TLREF (anahtar gerekmez)
+  * Yahoo Finance chart API  -> ^SP500TR (temettu dahil), USDTRY=X, GC=F; yedek olarak XU100.IS ve ^GSPC
+  * TCMB EVDS                -> TUFE, TL mevduat faizi (yalnizca EVDS_API_KEY tanimliysa)
 
 Elle TUFE kontrolu: EVDS_API_KEY tanimliyken `python scripts/benchmarks.py`
 son TUFE aylarini ve yayim gunlerini yazar.
@@ -23,6 +24,15 @@ import urllib.parse
 import urllib.request
 
 YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+# Borsa İstanbul'un kendi sitesindeki endeks ve TLREF geçmişi (sitedeki grafiklerin kullandığı JSON).
+BIST_INDEX_URL = "https://borsaistanbul.com/graphic.php?veriTuru=endeks-graphic&indexCode={code}"
+BIST_TOTAL_RETURN = "XU100_CFNNTLTL"           # BIST 100 Getiri: temettüler endekse yeniden yatırılmış
+TLREF_URL = "https://borsaistanbul.com/bist-tlrefk.php?op=fetchTlrefkData&dataType=tlref-history&day={days}"
+# TL mevduat, 3 aya kadar vadeli: yeni açılan/yenilenen hesapların haftalık ağırlıklı ortalama faizi (brüt, %).
+DEPOSIT_SERIES = "TP.TRY.MT02"
+# 6 aya kadar vadeli TL mevduatta stopaj (Cumhurbaşkanı kararları): 1 Şubat 2025'ten %15, 9 Temmuz 2025'ten %17,5.
+# Seri 1 Şubat 2025'ten başlar; öncesinin oranları burada tutulmuyor.
+DEPOSIT_TAX = (("2025-02-01", 0.15), ("2025-07-09", 0.175))
 EVDS3_URL = "https://evds3.tcmb.gov.tr/igmevdsms-dis/series={series}&startDate={start}&endDate={end}&type=json"
 # TÜİK Ocak 2026 verisiyle TÜFE'yi 2025=100 bazına taşıdı ve TP.FG.J0 arşive alındı (son ay
 # Ocak 2026). TCMB 2003=100 genel endeksi TP.GENENDEKS.T1 olarak sürdürüyor: geçmişi TP.FG.J0 ile
@@ -89,6 +99,69 @@ def yahoo_series(symbol: str, start: dt.date, end: dt.date) -> dict[str, float]:
         day = dt.datetime.utcfromtimestamp(ts).date().isoformat()
         out[day] = close
     return out
+
+
+def bist_index_series(code: str, start: dt.date, end: dt.date) -> dict[str, float]:
+    """Borsa İstanbul endeksinin günlük kapanışları ({'YYYY-MM-DD': değer})."""
+    data = _get_json(BIST_INDEX_URL.format(code=urllib.parse.quote(code)),
+                     headers={"Referer": "https://borsaistanbul.com/"})
+    out: dict[str, float] = {}
+    first, last = start.isoformat(), end.isoformat()
+    for row in (data.get("data") or []) if isinstance(data, dict) else []:
+        day = str((row or {}).get("hisTs") or "")[:10]
+        value = _parse_evds_number((row or {}).get("clval"))
+        if value is not None and first <= day <= last:
+            out[day] = value
+    return out
+
+
+def tlref_rates(start: dt.date, end: dt.date) -> dict[str, float]:
+    """Günlük TLREF oranları (yıllık %, {'YYYY-MM-DD': oran})."""
+    days = max(30, (dt.date.today() - start).days + 10)
+    data = _get_json(TLREF_URL.format(days=days), headers={"Referer": "https://borsaistanbul.com/endeksler/tlref"})
+    out: dict[str, float] = {}
+    first, last = start.isoformat(), end.isoformat()
+    for row in (data.get("data") or []) if isinstance(data, dict) else []:
+        row = row or {}
+        if row.get("indSname") not in (None, "TLREF"):
+            continue
+        day = str(row.get("date") or "")[:10]
+        rate = _parse_evds_number(row.get("clval"))
+        if rate is not None and first <= day <= last:
+            out[day] = rate
+    return out
+
+
+def accrual_index(rates: dict[str, float], start: dt.date, end: dt.date, tax=lambda day: 0.0) -> dict[str, float]:
+    """Faiz oranlarından (yıllık %, basit) birikim endeksi; ilk oranın günü 100.
+
+    Her takvim gecesi o gün bilinen son oranla 1/365 gün işler (hafta sonu ve tatilde son iş gününün oranı).
+    tax(gün): o günün faizinden kesilen stopaj oranı (0,175 = %17,5).
+    """
+    known = sorted(day for day in rates if day <= end.isoformat())
+    out: dict[str, float] = {}
+    level = 100.0
+    cursor = 0
+    rate = None
+    day = start
+    while day <= end:
+        iso = day.isoformat()
+        while cursor < len(known) and known[cursor] <= iso:
+            rate = rates[known[cursor]]
+            cursor += 1
+        if rate is not None:
+            out[iso] = level
+            level *= 1 + rate / 100 * (1 - tax(iso)) / 365
+        day += dt.timedelta(days=1)
+    return out
+
+
+def deposit_tax(day: str) -> float:
+    rate = 0.0
+    for since, value in DEPOSIT_TAX:
+        if day >= since:
+            rate = value
+    return rate
 
 
 def _forward_fill(series: dict[str, float], days: list[str]) -> dict[str, float]:
@@ -202,6 +275,45 @@ def _fetch_tufe_series(series_code: str, start: dt.date, end: dt.date,
         problem = "JSON yanıtında seri gözlemi yok"
         break
     return {}, [f"{host}/{series_code}: {problem}"]
+
+
+def _parse_evds_day(raw_date: object) -> dt.date | None:
+    """Haftalık EVDS tarihi (DD-MM-YYYY ya da YYYY-MM-DD) → gün."""
+    parts = str(raw_date or "").strip().replace(".", "-").replace("/", "-").split("-")
+    try:
+        if len(parts) == 3 and len(parts[0]) == 4:
+            return dt.date(int(parts[0]), int(parts[1]), int(parts[2]))
+        if len(parts) == 3 and len(parts[2]) == 4:
+            return dt.date(int(parts[2]), int(parts[1]), int(parts[0]))
+    except ValueError:
+        return None
+    return None
+
+
+def deposit_rates(start: dt.date, end: dt.date) -> dict[str, float]:
+    """TL mevduat faizi (3 aya kadar vadeli, haftalık, brüt yıllık %) {'YYYY-MM-DD': oran}; anahtar yoksa boş."""
+    key = os.environ.get("EVDS_API_KEY", "").strip()
+    if not key:
+        print("  Mevduat faizi atlandi: EVDS_API_KEY tanimli degil", flush=True)
+        return {}
+    url = EVDS3_URL.format(series=DEPOSIT_SERIES, start=start.strftime("%d-%m-%Y"), end=end.strftime("%d-%m-%Y"))
+    try:
+        data = _get_json(url, headers={"key": key})
+    except Exception as exc:  # noqa: BLE001  (hata metni anahtarı içermez)
+        print(f"  Mevduat faizi cekilemedi: {type(exc).__name__}", flush=True)
+        return {}
+    column = DEPOSIT_SERIES.lower().replace(".", "_")
+    out: dict[str, float] = {}
+    for item in data.get("items", []) if isinstance(data, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        normalized = {str(k).strip().lower().replace(".", "_"): v for k, v in item.items()}
+        day = _parse_evds_day(normalized.get("tarih"))
+        raw = normalized.get(column)
+        value = _parse_evds_number(raw) if raw not in (None, "", "null") else None
+        if day and value is not None:
+            out[day.isoformat()] = value
+    return out
 
 
 def _chain(base: dict[dt.date, float], extra: dict[dt.date, float]) -> tuple[dict[dt.date, float], dt.date | None]:
@@ -320,11 +432,21 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
         }
         print(f"  {label}: {len(raw)} ham nokta -> {len(aligned)} hizali gun", flush=True)
 
+    # BIST 100: temettüler dahil getiri endeksi (portföyün getirisi de temettü dahil ölçülür).
+    # Borsa İstanbul'dan alınamazsa Yahoo'daki fiyat endeksi kullanılır ve etiketi öyle yazılır.
+    bist_label = "BIST 100 Getiri (temettü dahil)"
     try:
-        bist = yahoo_series("XU100.IS", start, end)
+        bist = bist_index_series(BIST_TOTAL_RETURN, start, end)
     except Exception as exc:                                    # noqa: BLE001
-        print(f"  BIST 100 cekilemedi: {exc}", flush=True)
+        print(f"  BIST 100 Getiri cekilemedi: {exc}", flush=True)
         bist = {}
+    if len(bist) < 5:
+        bist_label = "BIST 100 (fiyat endeksi)"
+        try:
+            bist = yahoo_series("XU100.IS", start, end)
+        except Exception as exc:                                # noqa: BLE001
+            print(f"  BIST 100 cekilemedi: {exc}", flush=True)
+            bist = {}
     try:
         usdtry = yahoo_series("USDTRY=X", start, end)
     except Exception as exc:                                    # noqa: BLE001
@@ -343,7 +465,7 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
         print(f"  EUR/TRY cekilemedi: {exc}", flush=True)
         eurtry = {}
 
-    add("BIST100", "BIST 100", "puan", bist)
+    add("BIST100", bist_label, "puan", bist)
     add("USDTRY", "Dolar/TL", "TL", usdtry)
     if eurtry:
         add("EURTRY", "Euro/TL", "TL", eurtry)
@@ -364,16 +486,39 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
 
     add("TUFE", "TUFE (Enflasyon)", "endeks", tufe_series(start, end))
 
-    # S&P 500, Türk yatırımcının gördüğü haliyle TL'ye çevrilir.
+    # S&P 500, Türk yatırımcının gördüğü haliyle TL'ye çevrilir; temettüler dahil (toplam getiri) endeksi.
+    spx_label = "S&P 500 Toplam Getiri (TL)"
     try:
-        spx = yahoo_series("^GSPC", start, end)
+        spx = yahoo_series("^SP500TR", start, end)
     except Exception as exc:                                    # noqa: BLE001
-        print(f"  S&P 500 cekilemedi: {exc}", flush=True)
+        print(f"  S&P 500 Toplam Getiri cekilemedi: {exc}", flush=True)
         spx = {}
+    if len(spx) < 5:
+        spx_label = "S&P 500 (TL, fiyat endeksi)"
+        try:
+            spx = yahoo_series("^GSPC", start, end)
+        except Exception as exc:                                # noqa: BLE001
+            print(f"  S&P 500 cekilemedi: {exc}", flush=True)
+            spx = {}
     if spx and usdtry:
         usd_ff = _forward_fill(usdtry, sorted(set(usdtry) | set(spx)))
-        add("SP500TL", "S&P 500 (TL)", "puan",
+        add("SP500TL", spx_label, "puan",
             {day: value * usd_ff[day] for day, value in spx.items() if day in usd_ff})
+
+    # TLREF: gecelik referans faiz (brüt) her gece işletilerek birikim endeksi olur.
+    try:
+        tlref = tlref_rates(start - dt.timedelta(days=10), end)
+    except Exception as exc:                                    # noqa: BLE001
+        print(f"  TLREF cekilemedi: {exc}", flush=True)
+        tlref = {}
+    if tlref:
+        add("TLREF", "TLREF (brüt)", "endeks", accrual_index(tlref, start, end))
+
+    # Mevduat: 3 aya kadar vadeli TL mevduat faizi, stopaj düşülerek her gece işletilir.
+    deposit_start = max(start, dt.date.fromisoformat(DEPOSIT_TAX[0][0]))
+    deposits = deposit_rates(deposit_start - dt.timedelta(days=14), end)
+    if deposits:
+        add("MEVDUAT", "Mevduat (3 ay, stopaj sonrası)", "endeks", accrual_index(deposits, deposit_start, end, deposit_tax))
 
     if money_market:
         add("PARAPIYASASI", "PPF Ortalaması", "endeks", money_market_index(days, money_market))

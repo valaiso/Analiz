@@ -2,7 +2,7 @@
 
    Kaynaklar: hesaba kaydedilen günlük toplamlar (valueHistory), onaylanan para
    giriş/çıkışları, temettüler, ay sonu pozisyon fotoğrafları (monthlySnapshots)
-   ve sitenin kıyaslama serileri (BIST100, altın, dolar, S&P 500, PPF, TÜFE). */
+   ve sitenin kıyaslama serileri (BIST100, altın, dolar, S&P 500, PPF, mevduat, TLREF, TÜFE). */
 
 import { DB, indexForDate } from './data.js';
 import { realReturn } from './insights.js';
@@ -16,11 +16,13 @@ export const monthLabel = (month) => `${MONTHS[Number(month.slice(5, 7)) - 1]} $
 
 /** Kıyaslama sırası ve adları; TÜFE reel getiri için ayrıca kullanılır. */
 export const BENCHMARK_ORDER = [
-  ['BIST100', 'BIST 100'],
-  ['SP500TL', 'S&P 500 (TL)'],
+  ['BIST100', 'BIST 100 (temettü dahil)'],
+  ['SP500TL', 'S&P 500 (TL, temettü dahil)'],
   ['GRAMALTIN', 'Gram Altın'],
   ['USDTRY', 'Dolar/TL'],
   ['PARAPIYASASI', 'PPF Ortalaması'],
+  ['MEVDUAT', 'Mevduat (stopaj sonrası)'],
+  ['TLREF', 'TLREF'],
   ['TUFE', 'Enflasyon (TÜFE)'],
 ];
 
@@ -245,7 +247,7 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
     insights.push(`Portföy bu ay para giriş/çıkışları hariç ${fmt(m.twr)} getiri sağladı.`);
     for (const row of comparison) {
       if (!Number.isFinite(row.month) || row.key === 'TUFE') continue;
-      if (['BIST100', 'SP500TL', 'PARAPIYASASI'].includes(row.key)) {
+      if (['BIST100', 'SP500TL', 'PARAPIYASASI', 'MEVDUAT'].includes(row.key)) {
         const diff = m.twr - row.month;
         insights.push(`${row.label} ${fmt(row.month)}; portföy ${pts(diff)} ${diff >= 0 ? 'önde' : 'geride'}.`);
       }

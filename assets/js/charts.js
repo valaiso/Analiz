@@ -37,7 +37,7 @@ function niceTicks(min, max, count = 5) {
  * @param {HTMLElement} container
  * @param {object} cfg
  *   dates: string[]  - x ekseni (ISO)
- *   series: [{ name, values:number[], color, dashed, fill }]
+ *   series: [{ name, values:number[], color, dashed, fill, width, opacity }]  (sonraki seri öncekinin üstüne çizilir)
  *   height: px, yFormat: (v)=>string, valueFormat: (v)=>string
  *   baseline: y ekseninde vurgulanacak değer (örn. 100 veya 0)
  */
@@ -148,6 +148,8 @@ function renderLine(container, cfg) {
       d, fill: 'none', stroke: s.color, 'stroke-width': s.width || 2,
       'stroke-linejoin': 'round', 'stroke-linecap': 'round',
       'stroke-dasharray': s.dashArray || (s.dashed ? '5 4' : null),
+      // Vurgulanan çizginin yanında diğerleri soluk çizilebilir (ör. Kıyaslama).
+      'stroke-opacity': isNum(s.opacity) ? s.opacity : null,
     }));
   });
 

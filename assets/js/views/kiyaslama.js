@@ -1,4 +1,5 @@
-/* Kıyaslama: portföyün getirisini BIST 100, gram altın, dolar ve enflasyonla karşılaştırır. */
+/* Kıyaslama: portföyün getirisini BIST 100, S&P 500, gram altın, dolar, mevduat, TLREF ve enflasyonla karşılaştırır.
+   BIST 100 ve S&P 500 temettüler dahil getiri endeksleridir (portföyün getirisi de temettü dahildir). */
 
 import { h, tl, tlSigned, pctSigned, num, cls, isNum, colorAt, fmtDate } from '../util.js';
 import { counterfactual, spreadMonthlyCpi } from '../insights.js';
@@ -15,6 +16,8 @@ const BENCH_STYLES = {
   TUFE: { color: 'var(--c6)' },
   PARAPIYASASI: { color: 'var(--c5)' },
   SP500TL: { color: 'var(--c1)' },
+  MEVDUAT: { color: 'var(--c7)' },
+  TLREF: { color: 'var(--c8)' },
 };
 
 const benchStyle = (key) => BENCH_STYLES[key] || { color: colorAt(Object.keys(BENCH_STYLES).length) };
@@ -123,12 +126,7 @@ export function renderKiyaslama(ctx) {
     const dates = datesFrom(start);
     // Portföy ilk kayıt gününde 100'den başlar; kıyaslar aralığın başında 100'dür.
     const portBase = firstRecord ? levelAt(dates.find((d) => d >= firstRecord) || firstRecord) : null;
-    const lines = [{
-      name: 'Portföyüm',
-      values: dates.map((date) => (firstRecord && date >= firstRecord && portBase ? levelAt(date) / portBase * 100 : null)),
-      color: 'var(--accent)',
-      width: 2.6,
-    }];
+    const lines = [];
     for (const key of available) {
       if (!selected.has(key)) continue;
       const base = benchBefore(key, dates[0]);
@@ -136,9 +134,18 @@ export function renderKiyaslama(ctx) {
         name: DB.benchmarks[key].label,
         values: dates.map((date) => { const v = benchAt(key, date); return base && v ? v / base * 100 : null; }),
         ...benchStyle(key),
-        width: 1.6,
+        width: 1.4,
+        opacity: 0.55,
       });
     }
+    // Portföy en son (en üstte), kalın ve dolgulu çizilir; kıyaslar soluk kalır.
+    lines.push({
+      name: 'Portföyüm',
+      values: dates.map((date) => (firstRecord && date >= firstRecord && portBase ? levelAt(date) / portBase * 100 : null)),
+      color: 'var(--accent)',
+      width: 3.4,
+      fill: true,
+    });
     const plotted = lines.flatMap((line) => line.values).filter(isNum);
     const ySpread = plotted.length ? Math.max(...plotted, 100) - Math.min(...plotted, 100) : 0;
     const yDigits = ySpread < 4 ? 2 : ySpread < 20 ? 1 : 0;
@@ -232,8 +239,10 @@ export function renderKiyaslama(ctx) {
     USDTRY: { short: 'Dolar/TL', mark: '$' },
     TUFE: { short: 'TÜFE', mark: 'TÜ' },
     PARAPIYASASI: { short: 'PPF', mark: 'PP' },
+    MEVDUAT: { short: 'Mevduat (net)', mark: 'MV' },
+    TLREF: { short: 'TLREF', mark: 'TR' },
   };
-  const ORDER = ['BIST100', 'SP500TL', 'GRAMALTIN', 'USDTRY', 'TUFE', 'PARAPIYASASI'];
+  const ORDER = ['BIST100', 'SP500TL', 'GRAMALTIN', 'USDTRY', 'TUFE', 'PARAPIYASASI', 'MEVDUAT', 'TLREF'];
   const benchKeys = [...ORDER.filter((key) => available.includes(key)), ...available.filter((key) => !ORDER.includes(key))];
   const columns = [
     { key: 'portfoy', label: 'Portföyüm', title: 'Portföyüm (zaman ağırlıklı)', mark: '◆', color: 'var(--accent)', mine: true,
@@ -342,7 +351,11 @@ export function renderKiyaslama(ctx) {
       ? h('div', { style: 'margin-top:8px' },
         'TÜFE verisi şu an yüklenemedi. EVDS API anahtarını ve veri güncelleme çıktısını kontrol et.')
       : h('div', { style: 'margin-top:8px' },
-        'TÜFE yatırım aracı değil, alım gücü ölçütüdür. Aylık endeks yayın gününde güncellenir; değerler dönem başında 100’e eşitlenerek portföyün nominal zaman ağırlıklı getirisiyle karşılaştırılır.')));
+        'TÜFE yatırım aracı değil, alım gücü ölçütüdür. Aylık endeks yayın gününde güncellenir; değerler dönem başında 100’e eşitlenerek portföyün nominal zaman ağırlıklı getirisiyle karşılaştırılır.'),
+    h('div', { style: 'margin-top:8px' },
+      'BIST 100 ve S&P 500 temettüler dahil getiri endeksleridir: portföyünün getirisi de temettü dahil ölçüldüğü için adil kıyastır. '
+      + 'Mevduat, 3 aya kadar vadeli TL mevduatın haftalık ortalama faiziyle (TCMB) stopaj düşülerek; TLREF, Borsa İstanbul’un '
+      + 'gecelik referans faiziyle (brüt) her gün işletilerek hesaplanır.')));
 
   return root;
 }
