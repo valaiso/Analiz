@@ -14,7 +14,7 @@ import {
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
   confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
-  bonds,
+  bonds, settings,
 } from '../store.js';
 import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, istanbulDay, scanTradesBetween } from '../scan-rebuild.js';
 import {
@@ -495,6 +495,28 @@ export function renderPanel(ctx) {
   if (hasMidasHistory && Object.keys(lotsToSync).length) syncFifoLots(lotsToSync);
   stopajRows.sort((a, b) => b.amount - a.amount);
   const stopajEstimate = stopajRows.reduce((sum, row) => sum + row.amount, 0);
+
+  // Finansal hedefin vergi sonrası hesabı: bundan sonraki kazancın vergi oranı, varlıkların değerine göre
+  // ortalama. Fonlar uzun vadede (1 yıl kuralı dahil) stopaj oranıyla, BIST hissesi ve kripto %0, ABD ETF'leri
+  // en düşük gelir vergisi dilimi %15, tahviller kupon stopajı ayarıyla.
+  const goalTaxPct = (() => {
+    let weighted = 0;
+    let total = 0;
+    for (const position of snapshotPositions) {
+      if (['THF', 'TP2'].includes(position.code) || !(position.marketValueTRY > 0)) continue;
+      const type = assetType(position.code, position.kind, position.category);
+      const usd = position.currency === 'USD' || String(position.kind || '').toUpperCase() === 'US_ETF';
+      const rate = type === 'Fon' || (type === 'ETF' && !usd) ? fundStopajRate(position.code, '2000-01-01', todayInIstanbul()).rate
+        : type === 'ETF' ? 0.15 : 0;
+      weighted += position.marketValueTRY * rate;
+      total += position.marketValueTRY;
+    }
+    if (bondsNow > 0) {
+      weighted += bondsNow * (Number(settings().bondCouponTaxPct) || 0) / 100;
+      total += bondsNow;
+    }
+    return total > 0 ? weighted / total * 100 : null;
+  })();
 
   /* ------------------------------------------------------------------ KPI'lar */
 
@@ -1124,6 +1146,7 @@ export function renderPanel(ctx) {
       frozenValue > 0.5 ? `${tl(frozenValue)} tasfiyede, hariç` : '',
       midasTotalPartial ? 'kısmi toplam' : '',
     ],
+    tax: { pct: goalTaxPct, now: stopajEstimate },
   }));
 
   return root;

@@ -37,10 +37,15 @@ const SOURCE_TEXT = {
     flows: 'tam aylarda yatırdığın paranın medyanı',
     none: `en az ${MIN_CONTRIBUTION_MONTHS} tam aylık yatırım kaydı yok, katkı varsayılmadı`,
   },
+  tax: {
+    user: 'senin girdiğin',
+    portfolio: 'portföyündeki varlıkların vergi oranlarının değere göre ortalaması',
+    none: 'oran bilinmiyor',
+  },
 };
 
-/** Hedef için otomatik varsayımlar: piyasa verisi ve kendi aylık getirilerin. */
-function marketInputs(today, start) {
+/** Hedef için otomatik varsayımlar: piyasa verisi, kendi aylık getirilerin ve portföyün vergi oranı. */
+function marketInputs(today, start, tax) {
   const calendar = DB.calendar || [];
   const hint = typicalMonthlyContribution(cashflows(), start, today);
   const ownMonths = monthlyReturns(portfolioHistory(), portfolioFlows(), start, today);
@@ -51,6 +56,8 @@ function marketInputs(today, start) {
     own12m: own ? round1(own.annualPct) : null,
     ownMonthCount: Math.min(ownMonths.length, OWN_RETURN_WINDOW),
     contributionHint: isNum(hint) ? Math.round(hint) : null,
+    taxPct: isNum(tax?.pct) ? round1(tax.pct) : null,
+    taxNow: isNum(tax?.now) ? tax.now : null,
   };
 }
 
@@ -99,13 +106,15 @@ const stat = (label, value, sub, key = false) => h('div', { class: `goal-stat${k
  * @param {string} p.today       İstanbul'a göre bugün (YYYY-AA-GG)
  * @param {string|null} p.start  takip başlangıcı
  * @param {string[]} [p.notes]   değerin altına yazılacak kısa notlar
+ * @param {{ pct: number|null, now: number }} [p.tax]  bundan sonraki kazancın ağırlıklı vergi oranı (%) ve
+ *   bugün satılsa kesilecek stopaj (₺); vergi sonrası hedef hesabında kullanılır
  */
-export function goalSection({ value, today, start, notes = [] }) {
+export function goalSection({ value, today, start, notes = [], tax = null }) {
   const card = h('section', { class: 'card goal', 'aria-label': 'Finansal hedef' });
 
   const repaint = () => {
     const saved = settings().goal || {};
-    const market = marketInputs(today, start);
+    const market = marketInputs(today, start, tax);
     const goal = resolveGoal(saved, market);
     // "Bugünün parasıyla" hedef, hedefin girildiği günden bu yana açıklanan TÜFE kadar büyür.
     const targetNow = goal.real
@@ -138,18 +147,27 @@ export function goalSection({ value, today, start, notes = [] }) {
       { key: 'nominal', label: 'Nominal', title: 'Hedef sabit bir TL tutarı' },
       { key: 'real', label: 'Bugünün parasıyla', title: 'Hedef enflasyon kadar büyür; bugünkü alım gücü korunur' },
     ]);
+    const taxModes = rangeSelector(goal.afterTax ? 'net' : 'gross', (option) => {
+      const saved = settings().goal || {};
+      setSetting('goal', { ...saved, taxMode: option.key });
+      repaint();
+    }, [
+      { key: 'net', label: 'Vergi sonrası', title: 'Satışta kesilecek stopaj ve vergi düşülmüş değerle' },
+      { key: 'gross', label: 'Vergi öncesi', title: 'Vergi düşülmeden, brüt değerle' },
+    ]);
     const sub = goal.real
       ? (goal.since && goal.since < today && Math.abs(targetNow - goal.target) >= 1
         ? `${tl(goal.target)} (${fmtDate(goal.since)} parasıyla) · bugün ${tl(targetNow)}`
         : `${tl(goal.target)} · bugünün parasıyla, enflasyonla büyür`)
       : `${tl(goal.target)} · nominal tutar`;
+    const taxSub = goal.afterTax ? ' · vergi sonrası' : ' · vergi öncesi';
     return h('div', { class: 'goal-head' },
       h('span', {
         class: 'goal-icon', 'aria-hidden': 'true',
         html: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>',
       }),
-      h('div', { class: 'goal-title' }, h('h2', {}, 'Finansal Hedef'), h('span', { class: 'sub' }, sub)),
-      h('div', { class: 'goal-actions' }, modes,
+      h('div', { class: 'goal-title' }, h('h2', {}, 'Finansal Hedef'), h('span', { class: 'sub' }, sub + taxSub)),
+      h('div', { class: 'goal-actions' }, modes, taxModes,
         h('button', {
           class: `btn btn-sm${formOpen ? ' btn-primary' : ''}`, type: 'button', 'aria-expanded': String(formOpen),
           onclick: () => { formOpen = !formOpen; focusedField = null; repaint(); },
@@ -178,13 +196,15 @@ export function goalSection({ value, today, start, notes = [] }) {
       const contribution = read('contribution', parseAmount);
       const returnPct = read('returnPct', parsePercent);
       const inflationPct = read('inflationPct', parsePercent);
+      const taxPct = read('taxPct', parsePercent);
       if (target !== null && !(target > 0)) { toast('Hedef tutarı 0’dan büyük olmalı'); return; }
       if ((contribution ?? 0) < 0) { toast('Aylık katkı eksi olamaz'); return; }
       const badRate = (rate) => rate !== null && !(rate > -50 && rate < 500);
       if (badRate(returnPct) || badRate(inflationPct)) { toast('Getiri ve enflasyon -%50 ile %500 arasında olmalı'); return; }
+      if (taxPct !== null && !(taxPct >= 0 && taxPct <= 60)) { toast('Vergi oranı %0 ile %60 arasında olmalı'); return; }
       const targetChanged = (target ?? null) !== (saved.target ?? null);
       setSetting('goal', {
-        ...saved, target, contribution, returnPct, inflationPct,
+        ...saved, target, contribution, returnPct, inflationPct, taxPct,
         since: targetChanged || !saved.since ? today : saved.since,
       });
       draft = {};
@@ -195,7 +215,7 @@ export function goalSection({ value, today, start, notes = [] }) {
     };
     const reset = () => {
       const saved = settings().goal || {};
-      setSetting('goal', { mode: saved.mode, since: today });
+      setSetting('goal', { mode: saved.mode, taxMode: saved.taxMode, since: today });
       draft = {};
       focusedField = null;
       toast('Hedef varsayılanlara döndü');
@@ -220,6 +240,11 @@ export function goalSection({ value, today, start, notes = [] }) {
       placeholder: isNum(market.tufe12m) ? `otomatik: ${grouped(market.tufe12m, 1)}` : '',
       hint: 'Boşsa son 12 ayın TÜFE’si',
     }),
+    field('taxPct', 'Kazanç vergisi (%)', {
+      percent: true,
+      placeholder: isNum(market.taxPct) ? `otomatik: ${grouped(market.taxPct, 1)}` : '0',
+      hint: 'Vergi sonrası hesapta bundan sonraki kazançtan düşülür. Boşsa portföyündeki varlıkların oranlarının ortalaması',
+    }),
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn btn-sm btn-primary', type: 'submit' }, 'Kaydet'),
       h('button', { class: 'btn btn-sm', type: 'button', onclick: reset }, 'Varsayılana dön'),
@@ -237,20 +262,23 @@ export function goalSection({ value, today, start, notes = [] }) {
         'Portföy değeri doğrulanınca hedefe ilerleme burada hesaplanır.'));
       return wrap;
     }
+    const taxInput = goal.afterTax ? { taxPct: goal.taxPct, taxNow: goal.taxNow } : {};
     const scenarios = goalScenarios({
       value, contribution: goal.contribution, returnPct: goal.returnPct,
-      inflationPct: goal.inflationPct, target: targetNow, real: goal.real,
+      inflationPct: goal.inflationPct, target: targetNow, real: goal.real, ...taxInput,
     });
     const base = scenarios.find((s) => s.key === 'base');
     const months = base.reachedAt;
-    const progress = targetNow > 0 ? value / targetNow : 0;
-    const remaining = Math.max(0, targetNow - value);
+    // Vergi sonrası: bugün satılsa eline geçecek değer (stopaj düşülmüş).
+    const netValue = base.nets[0];
+    const progress = targetNow > 0 ? netValue / targetNow : 0;
+    const remaining = Math.max(0, targetNow - netValue);
     const arrival = isNum(months) ? addMonths(today, months) : null;
     const withContribution = goal.contribution > 0;
     const contributionText = withContribution ? `aylık ${tl(goal.contribution, { compact: true })} katkıyla` : 'katkısız, yalnız getiriyle';
     // Katkı varsayıldıysa yalnız getiriyle (katkısız) varış da gösterilir: büyümenin payı görünsün.
     const growthOnly = withContribution && months > 0
-      ? projectGoal({ value, contribution: 0, returnPct: goal.returnPct, inflationPct: goal.inflationPct, target: targetNow, real: goal.real }).reachedAt
+      ? projectGoal({ value, contribution: 0, returnPct: goal.returnPct, inflationPct: goal.inflationPct, target: targetNow, real: goal.real, ...taxInput }).reachedAt
       : null;
 
     // Hedefin enflasyondan arındırılmış karşılığı: nominal hedefte varış günü alım gücü,
@@ -273,7 +301,11 @@ export function goalSection({ value, today, start, notes = [] }) {
       progressRing(progress, progress >= 1 ? '✓' : pct(progress * 100, progress < 0.1 ? 1 : 0),
         progress >= 1 ? 'hedefe ulaşıldı' : 'hedefin'),
       h('div', { class: 'goal-stats' },
-        stat('Şu anki değer', tl(value), notes.filter(Boolean).join(' · ') || 'hedefe sayılan portföy'),
+        goal.afterTax
+          ? stat('Vergi sonrası değer', tl(netValue), [
+            goal.taxNow >= 1 ? `${tl(value)} − bugün satılsa ${tl(goal.taxNow)} stopaj` : `${tl(value)} · bugün satılsa stopaj yok`,
+            ...notes.filter(Boolean)].join(' · '))
+          : stat('Şu anki değer', tl(value), notes.filter(Boolean).join(' · ') || 'hedefe sayılan portföy'),
         stat('Hedefe kalan', remaining > 0 ? tl(remaining) : 'Ulaşıldı', goal.real ? 'bugünün parasıyla' : 'nominal'),
         stat('Tahmini varış', arrival ? (months === 0 ? 'Bugün' : monthYear(arrival)) : `${MAX_MONTHS / 12}+ yıl`,
           months > 0 ? `${durationText(months)} sonra · ${contributionText}` : months === 0 ? 'hedefe ulaşıldı' : 'bu varsayımlarla ulaşılmıyor', true),
@@ -297,14 +329,14 @@ export function goalSection({ value, today, start, notes = [] }) {
     const low = scenarios.find((s) => s.key === 'low');
     const high = scenarios.find((s) => s.key === 'high');
     const series = [
-      { name: 'Baz senaryo', values: slice(base.values), color: 'var(--accent)', fill: true },
+      { name: goal.afterTax ? 'Baz senaryo (vergi sonrası)' : 'Baz senaryo', values: slice(base.nets), color: 'var(--accent)', fill: true },
       !goal.real ? {
         name: 'Baz · bugünün parasıyla',
-        values: slice(base.values).map((v, m) => todaysMoney(v, goal.inflationPct, m)),
+        values: slice(base.nets).map((v, m) => todaysMoney(v, goal.inflationPct, m)),
         color: 'var(--teal)', dashed: true, width: 1.6,
       } : null,
-      { name: `İyi (+${SCENARIO_SPREAD} puan)`, values: slice(high.values), color: 'var(--up)', dashed: true, width: 1.4 },
-      { name: `Kötü (−${SCENARIO_SPREAD} puan)`, values: slice(low.values), color: 'var(--warn)', dashed: true, width: 1.4 },
+      { name: `İyi (+${SCENARIO_SPREAD} puan)`, values: slice(high.nets), color: 'var(--up)', dashed: true, width: 1.4 },
+      { name: `Kötü (−${SCENARIO_SPREAD} puan)`, values: slice(low.nets), color: 'var(--warn)', dashed: true, width: 1.4 },
       { name: goal.real ? 'Hedef (enflasyonla büyür)' : 'Hedef', values: slice(base.targets), color: 'var(--down)', dashed: true, width: 1.8 },
     ].filter(Boolean);
     const chartBox = h('div', { class: 'goal-chart' });
@@ -324,6 +356,10 @@ export function goalSection({ value, today, start, notes = [] }) {
       + `enflasyon ${pct(goal.inflationPct, 1)} (${SOURCE_TEXT.inflation[goal.source.inflation]}), `
       + `aylık katkı ${tl(goal.contribution, { compact: true })} (${SOURCE_TEXT.contribution[goal.source.contribution]}`
       + `${withContribution ? '; her ay enflasyon kadar artar' : ''}). `
+      + (goal.afterTax
+        ? `Vergi sonrası: bugünkü kazancın stopajı ${tl(goal.taxNow)} ve bundan sonraki kazancın %${grouped(goal.taxPct, 1)}'i `
+          + `(${SOURCE_TEXT.tax[goal.source.tax]}) düşüldü; yatırdığın para vergilenmez. `
+        : 'Vergi düşülmedi (vergi öncesi). ')
       + (withContribution && months > 0
         ? `Katkısız, yalnız getiriyle varış: ${growthOnly === null ? `${MAX_MONTHS / 12}+ yıl` : monthYear(addMonths(today, growthOnly))}. ` : '')
       + (goal.source.contribution === 'user' ? '' : 'Her ay düzenli yatırım yapıyorsan tutarını Ayarla’dan gir. ')

@@ -168,7 +168,8 @@ test('Varsayımlar: boş alanlar piyasa verisinden, girilenler kullanıcının',
   assert.equal(auto.returnPct, 42.5);
   assert.equal(auto.contribution, 0);            // net çekiliş katkı önerisi olmaz
   assert.equal(auto.real, false);
-  assert.deepEqual(auto.source, { inflation: 'tufe', return: 'ppf', contribution: 'flows' });
+  assert.deepEqual(auto.source, { inflation: 'tufe', return: 'ppf', contribution: 'flows', tax: 'none' });
+  assert.equal(auto.afterTax, true);              // varsayılan: vergi sonrası
 
   const user = G.resolveGoal({ target: 2e6, returnPct: 35, inflationPct: 25, contribution: 15000, mode: 'real' },
     { tufe12m: 31.2, ppf12m: 42.5, contributionHint: 9000 });
@@ -176,11 +177,34 @@ test('Varsayımlar: boş alanlar piyasa verisinden, girilenler kullanıcının',
   assert.equal(user.returnPct, 35);
   assert.equal(user.contribution, 15000);
   assert.equal(user.real, true);
-  assert.deepEqual(user.source, { inflation: 'user', return: 'user', contribution: 'user' });
+  assert.deepEqual(user.source, { inflation: 'user', return: 'user', contribution: 'user', tax: 'none' });
 
   const noData = G.resolveGoal({}, {});
   assert.equal(noData.inflationPct, G.FALLBACK_INFLATION);
   assert.equal(noData.returnPct, G.FALLBACK_INFLATION);   // PPF yoksa reel getiri sıfır
+});
+
+test('Vergi sonrası: bugünkü stopaj ve sonraki kazancın vergisi düşülür, katkı vergilenmez', () => {
+  // Getiri yok: yalnız katkıyla büyüyen birikimden vergi düşülmez.
+  const flat = G.projectGoal({ value: 0, contribution: 1000, returnPct: 0, inflationPct: 0, target: 12_000, taxPct: 17.5 });
+  assert.equal(flat.reachedAt, 12);
+  // Bugün satılsa 1.000 ₺ stopaj: vergi sonrası değer 99.000 ₺.
+  const now = G.projectGoal({ value: 100_000, returnPct: 0, inflationPct: 0, target: 100_000, taxNow: 1000, months: 3 });
+  assert.equal(now.nets[0], 99_000);
+  assert.equal(now.reachedAt, null);
+  // Bir yılda %20 büyüme: 20.000 ₺ kazancın %17,5'i (3.500 ₺) düşülür.
+  const year = G.projectGoal({ value: 100_000, returnPct: 20, inflationPct: 0, target: 1e9, taxPct: 17.5, months: 12 });
+  assert.ok(Math.abs(year.values[12] - 120_000) < 1e-6);
+  assert.ok(Math.abs(year.nets[12] - 116_500) < 1e-6);
+  // Kullanıcının kartı: vergi sonrası varış, vergi öncesinden birkaç ay sonra.
+  const gross = G.projectGoal({ value: 268_436, returnPct: 44.5, inflationPct: 29.8, target: 1_000_000 }).reachedAt;
+  const net = G.projectGoal({ value: 268_436, returnPct: 44.5, inflationPct: 29.8, target: 1_000_000, taxPct: 14.4, taxNow: 1130 }).reachedAt;
+  assert.ok(net > gross && net - gross <= 6, `brüt ${gross}, net ${net}`);
+  // Oran: kullanıcı girdiyse o, yoksa portföyün ortalaması; vergi öncesi seçilebilir.
+  assert.equal(G.resolveGoal({}, { taxPct: 14.4, taxNow: 1130 }).taxPct, 14.4);
+  assert.equal(G.resolveGoal({}, { taxPct: 14.4 }).source.tax, 'portfolio');
+  assert.equal(G.resolveGoal({ taxPct: 10 }, { taxPct: 14.4 }).taxPct, 10);
+  assert.equal(G.resolveGoal({ taxMode: 'gross' }, {}).afterTax, false);
 });
 
 test('Tarih ve süre yardımcıları', () => {

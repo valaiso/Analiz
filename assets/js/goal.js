@@ -167,8 +167,10 @@ export function ownAnnualReturn(monthly) {
  * @param {object} saved   settings().goal
  * Getiri: en az 3 tam ay biriktiyse son 12 ayın kendi getirin (yıllık), yoksa para piyasası
  * fonu ortalaması.
+ * Vergi: hedef varsayılan olarak vergi sonrası değerle ölçülür (taxMode 'gross' ise vergi öncesi).
+ * Oran boşsa portföydeki varlıkların stopaj oranlarının değere göre ağırlıklı ortalamasıdır (taxPct).
  * @param {{ tufe12m?: number|null, ppf12m?: number|null, own12m?: number|null,
- *   contributionHint?: number|null }} market
+ *   contributionHint?: number|null, taxPct?: number|null, taxNow?: number|null }} market
  */
 export function resolveGoal(saved = {}, market = {}) {
   const pick = (value) => (isNum(value) ? value : null);
@@ -179,9 +181,13 @@ export function resolveGoal(saved = {}, market = {}) {
   const returnPct = pick(saved.returnPct) ?? autoReturn ?? inflationPct;
   const autoContribution = isNum(market.contributionHint) ? Math.max(0, market.contributionHint) : 0;
   const target = pick(saved.target) > 0 ? saved.target : GOAL_DEFAULT_TARGET;
+  const autoTax = pick(market.taxPct);
   return {
     target,
     real: saved.mode === 'real',
+    afterTax: saved.taxMode !== 'gross',
+    taxPct: Math.max(0, pick(saved.taxPct) ?? autoTax ?? 0),
+    taxNow: Math.max(0, pick(market.taxNow) ?? 0),
     since: typeof saved.since === 'string' ? saved.since : null,
     contribution: pick(saved.contribution) !== null ? Math.max(0, saved.contribution) : autoContribution,
     inflationPct,
@@ -190,6 +196,7 @@ export function resolveGoal(saved = {}, market = {}) {
       inflation: pick(saved.inflationPct) !== null ? 'user' : autoInflation !== null ? 'tufe' : 'fallback',
       return: pick(saved.returnPct) !== null ? 'user' : ownReturn !== null ? 'own' : autoReturn !== null ? 'ppf' : 'inflation',
       contribution: pick(saved.contribution) !== null ? 'user' : isNum(market.contributionHint) ? 'flows' : 'none',
+      tax: pick(saved.taxPct) !== null ? 'user' : autoTax !== null ? 'portfolio' : 'none',
     },
   };
 }
@@ -203,26 +210,39 @@ export const monthlyRate = (annualPct) => (1 + annualPct / 100) ** (1 / 12) - 1;
  * Ay ay birikim. Her ay önce getiri işler, sonra katkı eklenir. Katkı her ay enflasyon kadar
  * artar (maaşla birlikte büyüyen birikim). `real` ise hedef de bugünün parasıyla sabittir:
  * nominal karşılığı her ay enflasyonla büyür.
- * @returns {{ values: number[], targets: number[], reachedAt: number|null }}
- *   values[m] / targets[m]: m ay sonraki değer ve hedef (m = 0 bugün); reachedAt: hedefe ulaşılan
- *   ilk ay (MAX_MONTHS içinde ulaşılmıyorsa null).
+ * Vergi sonrası (taxPct, taxNow): satışta bugünkü kazancın stopajı (taxNow, ₺) ve bundan sonraki
+ * büyümenin vergisi (taxPct, %) düşülür; yatırılan para (katkı) vergilenmez. İkisi de 0 ise net = brüt.
+ * @returns {{ values: number[], nets: number[], targets: number[], reachedAt: number|null }}
+ *   values[m] / nets[m] / targets[m]: m ay sonraki brüt değer, vergi sonrası değer ve hedef (m = 0 bugün);
+ *   reachedAt: vergi sonrası değerin hedefe ulaştığı ilk ay (MAX_MONTHS içinde ulaşılmıyorsa null).
  */
-export function projectGoal({ value, contribution = 0, returnPct, inflationPct, target, real = false, months = MAX_MONTHS }) {
+export function projectGoal({
+  value, contribution = 0, returnPct, inflationPct, target, real = false, months = MAX_MONTHS, taxPct = 0, taxNow = 0,
+}) {
   const growth = 1 + monthlyRate(returnPct);
   const inflation = 1 + monthlyRate(inflationPct);
   const start = Math.max(0, Number(value) || 0);
+  const rate = Math.max(0, Number(taxPct) || 0) / 100;
+  const owed = Math.min(start, Math.max(0, Number(taxNow) || 0));
+  const netOf = (gross, invested) => gross - owed - rate * Math.max(0, gross - start - invested);
   const values = [start];
+  const nets = [netOf(start, 0)];
   const targets = [target];
-  let reachedAt = start >= target ? 0 : null;
+  let reachedAt = nets[0] >= target ? 0 : null;
   let current = start;
+  let invested = 0;
   for (let month = 1; month <= months; month += 1) {
-    current = current * growth + contribution * inflation ** (month - 1);
+    const added = contribution * inflation ** (month - 1);
+    current = current * growth + added;
+    invested += added;
     const goal = real ? target * inflation ** month : target;
+    const net = netOf(current, invested);
     values.push(current);
+    nets.push(net);
     targets.push(goal);
-    if (reachedAt === null && current >= goal) reachedAt = month;
+    if (reachedAt === null && net >= goal) reachedAt = month;
   }
-  return { values, targets, reachedAt };
+  return { values, nets, targets, reachedAt };
 }
 
 /** Kötü / baz / iyi senaryolar: beklenen getiri ± SCENARIO_SPREAD puan. */
