@@ -100,7 +100,7 @@ function parseCSV(text) {
 function csvImportDialog({ onImported, onClose }) {
   const area = h('textarea', {
     rows: '10', placeholder: 'AAL;15.03.2026;AL;1250,5;3,123456;0',
-    style: 'width:100%;font-family:var(--mono);font-size:.82rem;padding:10px;'
+    style: 'width:100%;font-family:var(--mono);font-size:.8125rem;padding:10px;'
       + 'border:1px solid var(--border);border-radius:9px;background:var(--surface);',
   });
   const result = h('div', { class: 'stack' });
@@ -113,7 +113,7 @@ function csvImportDialog({ onImported, onClose }) {
       rows.forEach(addTransaction);
       result.append(h('div', { class: 'notice' },
         h('b', {}, `${rows.length} işlem eklendi.`),
-        h('div', { style: 'margin-top:4px;font-size:.82rem' },
+        h('div', { style: 'margin-top:4px;font-size:.8125rem' },
           rows.slice(0, 6).map((r) => `${r.code} ${r.date} ${r.type === 'SAT' ? 'satış' : 'alış'}`)
             .join(' · ') + (rows.length > 6 ? ` · +${rows.length - 6} tane daha` : ''))));
       toast(`${rows.length} işlem eklendi`);
@@ -124,9 +124,9 @@ function csvImportDialog({ onImported, onClose }) {
     if (errors.length) {
       result.append(h('div', { class: 'notice warn' },
         h('b', {}, `${errors.length} satır atlandı:`),
-        h('div', { style: 'margin-top:4px;font-size:.8rem' }, errors.slice(0, 10).join(' · ')),
+        h('div', { style: 'margin-top:4px;font-size:.8125rem' }, errors.slice(0, 10).join(' · ')),
         errors.length > 10
-          ? h('div', { style: 'margin-top:4px;font-size:.8rem' }, `…ve ${errors.length - 10} tane daha`)
+          ? h('div', { style: 'margin-top:4px;font-size:.8125rem' }, `…ve ${errors.length - 10} tane daha`)
           : null));
     }
 
@@ -175,7 +175,7 @@ export function renderAyarlar(ctx) {
   /* --------------------------------------------------------------- hesap */
 
   // Günlük bildirimin gideceği cihaz sayısı (bu hesaba kayıtlı aboneler).
-  const deviceLine = h('span', { class: 'dim', style: 'display:block;font-size:.85rem' }, 'Bildirim için kayıtlı cihaz: …');
+  const deviceLine = h('span', { class: 'dim', style: 'display:block;font-size:.8125rem' }, 'Bildirim için kayıtlı cihaz: …');
   void registeredDeviceCount().then((count) => {
     deviceLine.textContent = `Bildirim için kayıtlı cihaz: ${count ?? '—'}`;
   }).catch(() => { deviceLine.textContent = 'Bildirim için kayıtlı cihaz: —'; });
@@ -312,14 +312,14 @@ export function renderAyarlar(ctx) {
         : `Son yedeğin ${gecenGun} gün önce alınmış. O tarihten sonra girdiğin işlemler `
           + 'yedekte yok.')
     : (gecenGun !== null
-      ? h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.84rem' },
+      ? h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.8125rem' },
         gecenGun === 0 ? 'Son yedek: bugün.' : `Son yedek: ${gecenGun} gün önce.`)
       : null);
 
   root.append(sectionCard('Yedekleme',
     'Midas aktarımları bu tarayıcıda kalır; oturum açılmış portföy Supabase ile eşitlenir.',
     yedekUyarisi,
-    h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.86rem' },
+    h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.8125rem' },
       'Yedek dosyası normal işlemlerle Midas aktarımlarını birlikte içerir; başka bir cihazda '
       + 'içe aktararak portföyünü taşıyabilirsin. '
       + 'Aile bireyleri kendi cihazlarında kendi verilerini tutar; istersen yedeği paylaşarak '

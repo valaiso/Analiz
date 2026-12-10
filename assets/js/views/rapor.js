@@ -253,7 +253,7 @@ export function renderRapor() {
         h('button', {
           class: 'btn', type: 'button',
           onclick: () => {
-            intro.replaceWith(toolbar(h('span', { class: 'dim', style: 'font-size:.82rem' },
+            intro.replaceWith(toolbar(h('span', { class: 'dim', style: 'font-size:.8125rem' },
               `Önizleme: ${monthLabel(now)} verisiyle`), printButton));
             show(now, true);
           },

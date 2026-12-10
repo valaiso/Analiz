@@ -43,7 +43,7 @@ export async function showFundDetail(code, ctx) {
 
   const stat = (label, value, klass) => h('div', { class: 'card kpi' },
     h('div', { class: 'kpi-label', text: label }),
-    h('div', { class: `kpi-value ${klass || ''}`, style: 'font-size:1.15rem', text: value }));
+    h('div', { class: `kpi-value ${klass || ''}`, style: 'font-size:1.0625rem', text: value }));
 
   body.append(h('div', { class: 'grid grid-kpi' },
     stat('Son Fiyat', money(fund.price)),
@@ -119,7 +119,7 @@ export async function showFundDetail(code, ctx) {
   if (yuvarlanan) {
     body.append(tonedSection('teal', '↻', 'Yuvarlanan 1 Yıllık Getiri',
       `${yuvarlanan.count} farklı 1 yıllık dönem üzerinden`,
-      h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.85rem' },
+      h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.8125rem' },
         'Tek bir "1 yıllık getiri" rakamı, hangi güne baktığına göre çok değişir. '
         + 'Bu tablo geçmişteki tüm 1 yıllık dönemleri gösterir: en iyi ile en kötü '
         + 'arasındaki fark ne kadar büyükse, fonun sonucu o kadar zamanlamaya bağlı.'),
@@ -357,7 +357,7 @@ export function renderFonlar(ctx) {
   root.append(h('section', { class: 'card sec-lite sec-blue' },
     h('div', { class: 'card-head' },
       h('div', {}, h('h2', {}, 'Risk-Getiri Haritası'), scatterBilgi)),
-    h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.85rem' },
+    h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.8125rem' },
       'Sağa gidildikçe risk, yukarı çıkıldıkça getiri artar. Yoğun bölgeyi okunur tutmak için '
       + 'eksenler uç değerlerden arındırılmıştır; kenardaki noktaların gerçek değerini üzerine '
       + 'gelerek görebilirsin. Filtreler haritayı daraltır; bir noktaya tıklayınca fon detayı açılır.'),
@@ -496,7 +496,7 @@ export function renderFonlar(ctx) {
         fundCompareRange = range.key;
         renderFundComparison();
       })),
-    h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.85rem' },
+    h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.8125rem' },
       'Her fon için aynı başlangıç gününde 100 birim yatırım varsayılır; çizgiler günlük fiyat değişimine göre kıyaslanır.'),
     fundCompareSearch,
     fundCompareSuggestions,
@@ -604,7 +604,7 @@ export function renderFonlar(ctx) {
           render: (f) => (isNum(f.pct?.['1y']) && f.catRanked
             ? h('span', { title: yuzdelikMetni(f) || '' },
               `${f.catRank}/${f.catRanked}`,
-              h('span', { class: 'dim', style: 'font-size:.76rem;margin-left:5px' },
+              h('span', { class: 'dim', style: 'font-size:.75rem;margin-left:5px' },
                 `%${f.pct['1y'].toFixed(0)}`))
             : '—'),
         },
@@ -658,7 +658,7 @@ export function renderFonlar(ctx) {
     h('div', {
       style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center',
     }, search, catSel, kindSel, mine.size ? mineBtn : null),
-    h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.83rem' },
+    h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.8125rem' },
       `Karşılaştırmak için soldaki kutuları işaretle (en fazla ${MAX_KARSILASTIRMA} fon). `
       + '"Kategori sırası" sütunu, fonun kendi kategorisindeki yerini gösterir.'),
     compareBar,

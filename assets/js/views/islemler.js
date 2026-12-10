@@ -759,7 +759,7 @@ function bondSection(ctx, kind) {
   const textarea = h('textarea', {
     rows: 6, 'aria-label': isEuro ? 'Eurobond dekontu' : 'Tahvil dekontu',
     placeholder: 'Bankadaki dekontun tamamını (alış, kupon ya da satış) ya da bankanın portföy tablosunu buraya yapıştır',
-    style: 'width:100%;resize:vertical;font: .8rem var(--mono)',
+    style: 'width:100%;resize:vertical;font: .8125rem var(--mono)',
   });
   const preview = h('div', { class: 'hint', style: 'white-space:pre-line' });
   const addButton = h('button', { class: 'btn btn-primary', type: 'button', disabled: true }, 'Ekle');
@@ -854,7 +854,7 @@ function bondSection(ctx, kind) {
       const mark = lastBondMark(bond, today);
       return h('tr', {},
         h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
-          h('div', { class: 'dim', style: 'font-size:.76rem' }, `${bond.name || ''} · vade ${fmtDate(bond.maturity)}${bond.sale ? ` · ${fmtDate(bond.sale.date)} satıldı` : ''}`
+          h('div', { class: 'dim', style: 'font-size:.75rem' }, `${bond.name || ''} · vade ${fmtDate(bond.maturity)}${bond.sale ? ` · ${fmtDate(bond.sale.date)} satıldı` : ''}`
             + (mark ? ` · piyasa değeri ${fmtDate(mark.date)} banka tablosundan` : ''))),
         h('td', {}, fmtUnits(bond.nominal)),
         h('td', {}, fmtDate(bond.buyDate)),
@@ -955,7 +955,7 @@ export function renderIslemler(ctx) {
   }, 'Yanıtı kopyala');
   midasLogField = h('textarea', {
     readonly: true, rows: 5, 'aria-label': 'Midas aktarım yanıt geçmişi',
-    style: 'width:100%;resize:vertical;font: .85rem var(--mono);margin-top:10px',
+    style: 'width:100%;resize:vertical;font: .8125rem var(--mono);margin-top:10px',
   }, midasActivity.length ? midasActivity.join('\n') : 'Henüz aktarım yapılmadı. Sonuçlar ve hatalar burada görünür.');
   root.append(tonedSection('blue', '⇣', 'Midas Aktarımı',
     'Yatırım veya Kripto ekranında Emir geçmişini açıp ilgili aktarım düğmesine bas. Bekleyen/iptal emirleri atlanır. Emir gönderilmez; işlem kayıtları bu tarayıcıda tutulur.',
@@ -997,7 +997,7 @@ export function renderIslemler(ctx) {
         h('td', {},
           h('span', { class: 'code-chip' }, t.code),
           t.source === 'midas'
-            ? h('span', { class: 'dim', style: 'margin-left:6px;font-size:.76rem' }, 'Midas')
+            ? h('span', { class: 'dim', style: 'margin-left:6px;font-size:.75rem' }, 'Midas')
             : null),
         h('td', { class: 'name', style: 'text-align:left' }, meta?.name || '—'),
         h('td', {}, h('span', { class: `pill ${t.type === 'SAT' ? 'down' : 'up'}` },

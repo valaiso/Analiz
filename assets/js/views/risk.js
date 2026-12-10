@@ -132,7 +132,7 @@ export function renderRisk(ctx) {
 
   root.append(sectionCard(null, null,
     h('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' },
-      h('label', { class: 'dim', style: 'font-size:.86rem' },
+      h('label', { class: 'dim', style: 'font-size:.8125rem' },
         'Sharpe hesabında kullanılacak risksiz yıllık getiri (%):'),
       rfInput,
       manualRf && isNum(ppAuto)
@@ -142,7 +142,7 @@ export function renderRisk(ctx) {
         }, `Otomatik: para piyasası fonları (%${num(ppAuto, 1)})`)
         : null),
     isNum(ppYillik)
-      ? h('p', { class: 'dim', style: 'margin:8px 0 0;font-size:.8rem' },
+      ? h('p', { class: 'dim', style: 'margin:8px 0 0;font-size:.8125rem' },
         `Aynı dönemde ${DB.benchmarks.PARAPIYASASI.label.toLowerCase()} `
         + `%${num(ppYillik, 1)} yıllık getirmiş. Bu, mevduat benzeri düşük riskli `
         + 'getirinin gerçek karşılığıdır; varsayım yerine bunu kullanabilirsin.')
@@ -178,7 +178,7 @@ export function renderRisk(ctx) {
   if (donemler.length) {
     root.append(tonedSection('orange', '≡', 'Düşüş Dökümü',
       'En derin geri çekilmeler ve toparlanma süreleri',
-      h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.85rem' },
+      h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.8125rem' },
         'Bir düşüşün ne kadar derin olduğu kadar, kaç ay boyunca zararda '
         + 'kaldığın da önemlidir. "Toparlanma" sütunu, portföyün eski zirvesine '
         + 'dönmesinin ne kadar sürdüğünü gösterir.'),
@@ -243,7 +243,7 @@ export function renderRisk(ctx) {
           sub: 'Korelasyonu yok sayarsak kaç eşit fona denk',
           hint: 'Fon sayısına yakınsa ağırlıklar dengeli demektir',
         })),
-      h('p', { class: 'dim', style: 'margin:12px 0 0;font-size:.85rem' },
+      h('p', { class: 'dim', style: 'margin:12px 0 0;font-size:.8125rem' },
         isNum(cesit.effN) && cesit.effN < open.length * 0.6
           ? `${open.length} farklı fonun var ama birlikte hareket ettikleri için `
             + `yaklaşık ${num(cesit.effN, 1)} bağımsız bahis gibi davranıyorlar. `

@@ -118,7 +118,7 @@ export function renderKiyaslama(ctx) {
 
   let rangeKey = savedRange;
   const chartBox = h('div', { class: 'chart' });
-  const chartNote = h('p', { class: 'dim', style: 'margin:6px 0 0;font-size:.78rem' });
+  const chartNote = h('p', { class: 'dim', style: 'margin:6px 0 0;font-size:.75rem' });
 
   const draw = () => {
     const range = RANGE_LIST.find((r) => r.key === rangeKey) || RANGE_LIST.at(-1);
@@ -312,7 +312,7 @@ export function renderKiyaslama(ctx) {
 
     root.append(tonedSection('teal', '↗', 'Aynı Parayı Başka Yere Koysaydım',
       'Senin gerçek yatırım tarihlerin ve tutarlarınla',
-      h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.85rem' },
+      h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.8125rem' },
         'Her satır, tam olarak senin yaptığın tarihlerde ve tutarlarda o varlığı '
         + 'almış olsaydın bugün elinde ne olacağını gösterir. Nakit akışları aynı '
         + 'olduğu için doğrudan karşılaştırılabilir.'),

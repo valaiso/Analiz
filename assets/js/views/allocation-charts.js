@@ -211,7 +211,7 @@ export function monthlyAllocationCard(snapshots, currentMonth) {
     })),
     h('div', { class: 'stack-label' }, monthName(s.month), s.month === currentMonth ? h('small', {}, 'devam') : null))));
   const note = series.length < 3
-    ? h('p', { class: 'dim', style: 'margin:0;font-size:.8rem' },
+    ? h('p', { class: 'dim', style: 'margin:0;font-size:.8125rem' },
       `İlk kayıt ${monthName(months[0])}. Her ay sonunda bir sütun eklenir; ağırlıkların kayması birkaç ay sonra belirginleşir.`)
     : null;
   // Erişilebilir tablo görünümü: renk dışında da okunabilsin.

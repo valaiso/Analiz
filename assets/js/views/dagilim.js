@@ -102,18 +102,28 @@ export function renderDagilim(ctx) {
     const bistSlices = bistRows.filter((row) => row.pieValue > 0)
       .sort((a, b) => b.pieValue - a.pieValue)
       .map((row, index) => ({ label: row.code, value: row.pieValue, color: colorAt(index) }));
-    if (valuesReconcile) root.append(h('div', { class: bistSlices.length ? 'grid grid-2' : 'stack' },
+    const pieTotal = Number.isFinite(midasTotal) ? midasTotal : priced.reduce((sum, row) => sum + (row.pieValue || 0), 0);
+    // Tek BIST hissesi varken halka tek dilim olur, bir şey anlatmaz: sade bir satır gösterilir.
+    const bistCard = bistSlices.length > 1
+      ? toneCard({ ...SECTION_TONES.Hisse, title: 'BIST Hisseleri', sub: 'BIST hisselerinin kendi içindeki dağılımı' }, donutWithLegend(bistSlices, {
+        centerTop: tl(bistRows.reduce((sum, row) => sum + (row.pieValue || 0), 0), { compact: true }),
+        centerBottom: 'BIST toplamı',
+      }))
+      : bistSlices.length === 1
+        ? toneCard({ ...SECTION_TONES.Hisse, title: 'BIST Hissesi', sub: 'Portföyde tek BIST hissesi var' },
+          h('div', { class: 'single-asset-row' },
+            h('span', { class: 'code-chip' }, bistSlices[0].label),
+            h('strong', {}, tl(bistSlices[0].value)),
+            pieTotal > 0 ? h('span', { class: 'dim' },
+              `portföydeki payı %${(bistSlices[0].value / pieTotal * 100).toFixed(1).replace('.', ',')}`) : null))
+        : null;
+    if (valuesReconcile) root.append(h('div', { class: bistSlices.length > 1 ? 'grid grid-2' : 'stack' },
       toneCard({ tone: 'blue', icon: '◔', title: 'Portföy Dağılımı', sub: 'ETF · Fon türleri · BIST hissesi · yabancı hisse · Kripto · Nakit' }, donutWithLegend(byType, {
-        centerTop: tl(Number.isFinite(midasTotal)
-          ? midasTotal
-          : priced.reduce((sum, row) => sum + (row.pieValue || 0), 0), { compact: true }),
+        centerTop: tl(pieTotal, { compact: true }),
         centerBottom: cryptoSnapshotStale ? 'Kripto verisi eski'
           : cryptoNotIncluded ? 'Kripto hariç' : hasFrozen ? 'Tasfiyedeki fonlar hariç' : 'Midas toplamı',
       })),
-      bistSlices.length ? toneCard({ ...SECTION_TONES.Hisse, title: 'BIST Hisseleri', sub: 'BIST hisselerinin kendi içindeki dağılımı' }, donutWithLegend(bistSlices, {
-        centerTop: tl(bistRows.reduce((sum, row) => sum + (row.pieValue || 0), 0), { compact: true }),
-        centerBottom: 'BIST toplamı',
-      })) : null));
+      bistCard));
     else root.append(h('div', { class: 'notice warn' },
       missingPositionValue.length
         ? `Dağılım grafiği bekletiliyor: Midas adedi/fiyatı okunamayan varlıklar: ${missingPositionValue.map((row) => row.code).join(', ')}. Eklentiyi yenileyip Midas aktarımını tekrar çalıştır.`
@@ -197,7 +207,7 @@ export function renderDagilim(ctx) {
       const toplamPuan = katkilar.reduce((sum, item) => sum + item.points, 0);
       root.append(sectionCard('Kâr/Zarar Katkısı',
         `Toplam getirinin ${pctSigned(toplamPuan, 1)} puanı bu dağılımdan geliyor`,
-        h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.85rem' },
+        h('p', { class: 'dim', style: 'margin:0 0 12px;font-size:.8125rem' },
           'İşlem geçmişinden hesaplanır.'), box,
         h('div', { class: 'table-wrap', style: 'margin-top:12px' }, h('table', {},
           h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Varlık'),

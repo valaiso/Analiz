@@ -916,8 +916,8 @@ export function renderPanel(ctx) {
       style: 'margin-top:10px', open: historyDraft.open,
       ontoggle: () => { historyDraft.open = box.open; },
     },
-      h('summary', { style: 'cursor:pointer;font-size:.85rem' }, `Kayıtlı günler (son 14 gün · toplam ${allDates.length}) · geçmiş gün ekle / düzelt`),
-      h('p', { class: 'dim', style: 'margin:8px 0;font-size:.8rem' },
+      h('summary', { style: 'cursor:pointer;font-size:.8125rem' }, `Kayıtlı günler (son 14 gün · toplam ${allDates.length}) · geçmiş gün ekle / düzelt`),
+      h('p', { class: 'dim', style: 'margin:8px 0;font-size:.8125rem' },
         frozenValue > 0.5
           ? `O günün hesaplanan toplamını gir: Midas toplamından tasfiyedeki fonları (${frozenRows.map((row) => row.code).join(', ')}) çıkar, kripto dahil. Aynı gün varsa üzerine yazılır; hafta sonu tarihi Cuma’ya kaydedilir.`
           : 'Midas’ta gördüğün bir günün toplam değerini (yatırım + kripto) gir. Aynı gün varsa üzerine yazılır; hafta sonu tarihi Cuma’ya kaydedilir.'),
@@ -979,7 +979,7 @@ export function renderPanel(ctx) {
             h('span', {}, h('span', { class: 'code-chip' }, r.code),
               r.missingPrice ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'fiyat yok') : null,
               fiyatiDurmus(r) ? h('span', { class: 'pill down', style: 'margin-left:6px' }, 'fiyat durmuş') : null),
-            h('span', { class: 'dim', style: 'font-size:.76rem;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, r.name)),
+            h('span', { class: 'dim', style: 'font-size:.75rem;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, r.name)),
         },
         { key: 'units', label: 'Adet', render: (r) => fmtUnits(r.units) },
         { key: 'avgCost', label: 'Ort. Maliyet', render: (r) => `${money(r.avgCost)} ${r.currencySymbol}` },
@@ -1015,7 +1015,7 @@ export function renderPanel(ctx) {
         const rate = bondYield(bond);
         return h('tr', {},
           h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
-            h('div', { class: 'dim', style: 'font-size:.76rem' }, `${bond.kind === 'eurobond' ? 'Eurobond' : 'Tahvil'} · vade ${fmtDate(bond.maturity)}`)),
+            h('div', { class: 'dim', style: 'font-size:.75rem' }, `${bond.kind === 'eurobond' ? 'Eurobond' : 'Tahvil'} · vade ${fmtDate(bond.maturity)}`)),
           h('td', {}, tl(value)),
           h('td', {}, isNum(rate) ? pct(rate * 100, 1) : '—'),
           h('td', {}, next ? fmtDate(next.date) : '—'));
@@ -1111,7 +1111,7 @@ export function renderPanel(ctx) {
         h('td', {}, h('span', { class: 'code-chip' }, code)),
         h('td', { class: cls(amount) }, tlSigned(amount))))))) : null,
     sinceSales.some((sale) => sale.unmatched)
-      ? h('p', { class: 'dim', style: 'margin:0;font-size:.8rem' },
+      ? h('p', { class: 'dim', style: 'margin:0;font-size:.8125rem' },
         'Bazı satışların alış kaydı eksik (yukarıdaki uyarı); onların eşleşmeyen kısmı hesaba katılmadı.') : null));
   }
 

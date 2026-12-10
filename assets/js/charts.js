@@ -100,7 +100,7 @@ function renderLine(container, cfg) {
     }));
     const label = svgEl('text', {
       x: pad.left - 8, y: yy + 4, 'text-anchor': 'end',
-      fill: 'var(--text-dim)', 'font-size': 11,
+      fill: 'var(--text-dim)', 'font-size': 12,
     });
     label.textContent = yFormat(tick);
     svg.append(label);
@@ -122,7 +122,7 @@ function renderLine(container, cfg) {
     const t = svgEl('text', {
       x: x(i), y: height - 7,
       'text-anchor': n === 1 ? 'middle' : k === 0 ? 'start' : k === labelIndexes.length - 1 ? 'end' : 'middle',
-      fill: 'var(--text-dim)', 'font-size': 11,
+      fill: 'var(--text-dim)', 'font-size': 12,
     });
     t.textContent = xFormat(dates[i]);
     svg.append(t);
@@ -285,7 +285,7 @@ function renderDonut(container, cfg) {
   }
   if (centerBottom != null) {
     const t = svgEl('text', {
-      x: cx, y: cy + 17, 'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 11,
+      x: cx, y: cy + 17, 'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 12,
     });
     t.textContent = centerBottom;
     svg.append(t);
@@ -367,7 +367,7 @@ function renderBars(container, cfg) {
 
     const val = svgEl('text', {
       x: valueX, y: yTop + rowHeight / 2 - 1,
-      'text-anchor': 'start', fill: 'var(--text-dim)', 'font-size': 11,
+      'text-anchor': 'start', fill: 'var(--text-dim)', 'font-size': 12,
     });
     val.textContent = format(value);
     svg.append(val);
@@ -487,7 +487,7 @@ function renderStacked(container, cfg) {
       stroke: 'var(--border)', 'stroke-width': 1,
     }));
     const t = svgEl('text', { x: pad.left - 6, y: y(tick) + 4, 'text-anchor': 'end',
-      fill: 'var(--text-dim)', 'font-size': 10 });
+      fill: 'var(--text-dim)', 'font-size': 12 });
     t.textContent = `%${tick}`;
     svg.append(t);
   }
@@ -514,7 +514,7 @@ function renderStacked(container, cfg) {
     const t = svgEl('text', {
       x: x(i), y: height - 6,
       'text-anchor': k === 0 ? 'start' : k === etiketSayisi - 1 ? 'end' : 'middle',
-      fill: 'var(--text-dim)', 'font-size': 10,
+      fill: 'var(--text-dim)', 'font-size': 12,
     });
     t.textContent = fmtDateShort(rows[i].date);
     svg.append(t);
@@ -586,13 +586,13 @@ function renderScatter(container, cfg) {
     svg.append(svgEl('line', { x1: pad.left, x2: width - pad.right, y1: Y(t), y2: Y(t),
       stroke: 'var(--border)', 'stroke-width': 1 }));
     const el = svgEl('text', { x: pad.left - 7, y: Y(t) + 4, 'text-anchor': 'end',
-      fill: 'var(--text-dim)', 'font-size': 10 });
+      fill: 'var(--text-dim)', 'font-size': 12 });
     el.textContent = `%${Math.round(t)}`;
     svg.append(el);
   }
   for (const t of niceTicks(xMin, xMax, 5)) {
     const el = svgEl('text', { x: X(t), y: height - 22, 'text-anchor': 'middle',
-      fill: 'var(--text-dim)', 'font-size': 10 });
+      fill: 'var(--text-dim)', 'font-size': 12 });
     el.textContent = `%${Math.round(t)}`;
     svg.append(el);
   }
@@ -603,11 +603,11 @@ function renderScatter(container, cfg) {
   }
 
   const eksenX = svgEl('text', { x: pad.left + plotW / 2, y: height - 5,
-    'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 11 });
+    'text-anchor': 'middle', fill: 'var(--text-dim)', 'font-size': 12 });
   eksenX.textContent = xLabel;
   svg.append(eksenX);
   const eksenY = svgEl('text', { x: 12, y: pad.top + plotH / 2, 'text-anchor': 'middle',
-    fill: 'var(--text-dim)', 'font-size': 11,
+    fill: 'var(--text-dim)', 'font-size': 12,
     transform: `rotate(-90 12 ${pad.top + plotH / 2})` });
   eksenY.textContent = yLabel;
   svg.append(eksenY);
@@ -630,13 +630,13 @@ function renderScatter(container, cfg) {
 
     if (p.highlight) {
       const et = svgEl('text', { x: X(p.x) + 9, y: Y(p.y) - 7, fill: 'var(--text)',
-        'font-size': 11, 'font-weight': 650 });
+        'font-size': 12, 'font-weight': 650 });
       et.textContent = p.label;
       svg.append(et);
     }
   }
   container.append(svg);
-  if (hiddenBelowCount || hiddenAboveCount || clippedCount) container.append(h('p', { class: 'dim', style: 'margin:4px 0 0;font-size:.76rem' },
+  if (hiddenBelowCount || hiddenAboveCount || clippedCount) container.append(h('p', { class: 'dim', style: 'margin:4px 0 0;font-size:.75rem' },
     [hiddenBelowCount ? `%${yMinLimit} altındaki ${hiddenBelowCount} fon gösterilmiyor` : '',
       hiddenAboveCount ? `%${yMaxLimit} üzerindeki ${hiddenAboveCount} fon gösterilmiyor` : '',
       clippedCount ? `${clippedCount} uç değer grafiğin kenarında gösteriliyor; üzerine gelerek gerçek değerini görebilirsin` : '']
