@@ -3,6 +3,8 @@
    Ana portföy durumu localStorage'dadır ve oturum açıldığında app.js üzerinden
    Supabase'e eşitlenir. Midas içe aktarımları ayrı anahtarda yerel tutulur. */
 
+import { stampChanges, mergeStates, recomputeDetectedAmounts, withBaseAmounts } from './sync-merge.js';
+
 const KEY = 'tefas-portfoy-v1';
 // Midas'tan içe aktarılan işlemler yerel kalır; hesaba yalnızca sade kopyaları (midasTxCloud) yazılır.
 const MIDAS_KEY = 'tefas-midas-import-v1';
@@ -56,10 +58,17 @@ function migrate(raw) {
   state.profiles = [state.profiles[0]];
   state.activeProfile = state.profiles[0].id;
   for (const t of state.tx) t.profile = state.activeProfile;
+  // Nakit tespitlerinin ilk tutarı saklanır; bulut birleşmesinde tutar bundan yeniden hesaplanır.
+  withBaseAmounts(state);
+  recomputeDetectedAmounts(state);
   return state;
 }
 
+const cloneState = (value) => JSON.parse(JSON.stringify(value));
+
 let state = load();
+// Son kaydedilen (ya da buluttan alınan) durum: bir sonraki kayıtta neyin değiştiği buna göre bulunur.
+let synced = cloneState(state);
 let midasTx = loadMidasTransactions();
 let midasSnapshot = loadMidasSnapshot();
 if (midasSnapshot && !state.midasPositionsCloud) syncMidasPositionsToCloud();
@@ -296,7 +305,7 @@ function refreshMidasTxCloud() {
   const next = midasTxForCloud();
   if (JSON.stringify(next) === JSON.stringify(state.midasTxCloud || null)) return false;
   state.midasTxCloud = next;
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (err) { console.error('Kaydedilemedi', err); }
+  persist({ notify: false });
   return true;
 }
 
@@ -325,13 +334,21 @@ function load() {
   }
 }
 
-function persist() {
+/**
+ * Durumu bu cihaza kaydeder.
+ * stamp: neyin değiştiği bulut birleşmesi için zaman damgasıyla işaretlenir (bkz. sync-merge.js).
+ *   Buluttan alınan durum kaydedilirken işaretlenmez.
+ * notify: ekranlar ve bulut eşitlemesi haberdar edilir.
+ */
+function persist({ stamp = true, notify = true } = {}) {
+  if (stamp) stampChanges(synced, state);
+  synced = cloneState(state);
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
   } catch (err) {
     console.error('Kaydedilemedi', err);
   }
-  listeners.forEach((fn) => fn(state));
+  if (notify) listeners.forEach((fn) => fn(state));
 }
 
 export const getState = () => state;
@@ -599,7 +616,9 @@ export function confirmPendingCashflow(kind, date = null) {
   // Kullanıcının seçtiği gün (iki tarama arası); geçersizse tarama günü.
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && date <= pending.date ? date : pending.date;
   state.cashflows = [...cashflows(), {
-    id: uid(), date: day, amount: pending.amount, source: 'midas-tespit',
+    id: uid(), date: day, amount: pending.amount, baseAmount: pending.amount, source: 'midas-tespit',
+    // Aynı soru iki cihazda onaylanırsa bulut birleşmesinde tek kayıt kalsın diye taramanın anahtarı.
+    ...(pending.key ? { key: pending.key } : {}),
     from: pending.from ? String(pending.from).slice(0, 10) : null, to: pending.date,
     ...(kind === 'kripto' ? { kind: 'kripto', note: 'kripto bakiyesinin yatırım hesabına geçişi (yeni para değil)' } : {}),
   }].sort((a, b) => a.date.localeCompare(b.date));
@@ -840,7 +859,6 @@ export function manualCashflowsBetween(from, to) {
 // Yalnızca dekonttan okunan tahvil bilgileri saklanır (müşteri no, IBAN vb. saklanmaz).
 export const bonds = () => (Array.isArray(state.bonds) ? state.bonds : []);
 const deletedBondIds = () => (Array.isArray(state.deletedBondIds) ? state.deletedBondIds : []);
-const sortBonds = (list) => list.sort((a, b) => String(a.buyDate).localeCompare(String(b.buyDate)));
 
 export function addBond(bond) {
   if (!bond?.isin || !(bond.nominal > 0) || !(bond.paid > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(bond.buyDate))) return null;
@@ -868,33 +886,6 @@ export function removeBond(id) {
   // Silinen tahvil, eski kaydı tutan başka bir cihazdan geri gelmesin diye hatırlanır.
   state.deletedBondIds = [...deletedBondIds(), id].slice(-200);
   persist();
-}
-
-/**
- * Bulut her kayıtta portföyün tamamını tek parça yazar; eski durumu tutan başka bir cihaz (ör. arka
- * planda açık kalan sekme) yazınca öbür cihazda eklenen tahvil kayboluyordu. Tahviller kayıt kayıt
- * birleştirilir: diğer taraftaki yeni tahvil eklenir, iki tarafta da olanın son değiştirileni kalır,
- * bir tarafta silinen iki tarafta da silinir. Bir şey değiştiyse true döner.
- */
-export function mergeBondsFrom(other) {
-  const otherBonds = Array.isArray(other?.bonds) ? other.bonds.filter((bond) => bond?.id) : [];
-  const otherDeleted = Array.isArray(other?.deletedBondIds) ? other.deletedBondIds : [];
-  const deleted = new Set([...deletedBondIds(), ...otherDeleted]);
-  const merged = new Map(bonds().filter((bond) => !deleted.has(bond.id)).map((bond) => [bond.id, bond]));
-  for (const bond of otherBonds) {
-    if (deleted.has(bond.id)) continue;
-    const mine = merged.get(bond.id);
-    if (!mine || Number(bond.updatedAt || 0) > Number(mine.updatedAt || 0)) merged.set(bond.id, bond);
-  }
-  const next = sortBonds([...merged.values()]);
-  const nextDeleted = [...deleted].slice(-200);
-  const changed = JSON.stringify(next) !== JSON.stringify(bonds())
-    || nextDeleted.length !== deletedBondIds().length;
-  if (!changed) return false;
-  state.bonds = next;
-  state.deletedBondIds = nextDeleted;
-  persist();
-  return true;
 }
 
 /* --------------------------------------------------------------- temettüler */
@@ -1405,6 +1396,8 @@ export function importJSON(text, mode = 'replace') {
   }
 
   state = migrate(parsed);
+  // Yedekten geri yükleme yeni bir dönem başlatır: bulutta ve öbür cihazlarda bu durum geçerli olur.
+  state.syncEpoch = Date.now();
   if (Array.isArray(parsed.midasTx)) midasTx = parsed.midasTx;
   adoptCloudMidasSnapshot();
   adoptCloudLiveQuotes();
@@ -1415,8 +1408,28 @@ export function importJSON(text, mode = 'replace') {
   return state.tx.length;
 }
 
+/**
+ * Buluttaki durumu bu cihazdakiyle birleştirip uygular (bkz. sync-merge.js). Bu cihazda buluttakinden yeni
+ * bilgi kaldıysa (ör. eski bir cihazın yazımı onu silmişse) true döner: birleşik durum buluta yazılmalı.
+ */
+export function adoptCloudState(remoteState) {
+  const remote = migrate(remoteState);
+  const merged = migrate(mergeStates(state, remote));
+  const differs = JSON.stringify(merged) !== JSON.stringify(remote);
+  state = merged;
+  synced = cloneState(state);
+  adoptCloudMidasSnapshot();
+  adoptCloudLiveQuotes();
+  // Midas kayıtları bu tarayıcıdaysa hesaptaki kopyası buradakiyle aynı tutulur.
+  const txChanged = refreshMidasTxCloud();
+  persist({ stamp: false });
+  return differs || txChanged;
+}
+
 export function resetAll() {
   state = defaultState();
+  // Sıfırlama yeni bir dönem başlatır: öbür cihazlardaki eski kayıtlar geri gelmez.
+  state.syncEpoch = Date.now();
   midasTx = [];
   persist();
   persistMidasTransactions();

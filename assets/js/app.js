@@ -5,7 +5,7 @@ import { loadCore, loadHistories, refreshData, DB, cleanupLocalMarketAssets } fr
 import { analyze } from './portfolio.js';
 import {
   transactions,
-  settings, setSetting, subscribe, getState, importJSON, mergeBondsFrom, getMidasAccountSnapshot,
+  settings, setSetting, subscribe, getState, adoptCloudState, getMidasAccountSnapshot,
   saveMidasLiveQuotes, ensureMidasPositionsSynced, ensureMidasTxSynced, cleanupStoredData, allTransactions, trackingStart, fillValueGaps,
 } from './store.js';
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
@@ -201,44 +201,31 @@ async function readCloudState(userId) {
   return data;
 }
 
-async function writeCloudState(snapshot) {
-  if (!sessionUser) return;
-  const { data, error } = await supabase
-    .from('portfolio_state')
-    .upsert({
-      user_id: sessionUser.id,
-      state_json: snapshot,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id' })
-    .select('updated_at')
-    .single();
+/**
+ * Durumu buluta yazar. expectedUpdatedAt verilirse yalnızca buluttaki sürüm hâlâ oysa yazılır: arada başka
+ * bir cihaz yazdıysa false döner ve çağıran önce onun kayıtlarını birleştirip yeniden dener.
+ */
+async function writeCloudState(snapshot, expectedUpdatedAt = null) {
+  if (!sessionUser) return false;
+  const row = { state_json: snapshot, updated_at: new Date().toISOString() };
+  const query = expectedUpdatedAt
+    ? supabase.from('portfolio_state').update(row).eq('user_id', sessionUser.id).eq('updated_at', expectedUpdatedAt)
+    : supabase.from('portfolio_state').upsert({ user_id: sessionUser.id, ...row }, { onConflict: 'user_id' });
+  const { data, error } = await query.select('updated_at');
   if (error) throw error;
-  lastCloudUpdatedAt = data.updated_at;
+  if (!data?.length) return false;
+  lastCloudUpdatedAt = data[0].updated_at;
+  return true;
 }
 
-/** Buluttaki durumu uygular; bu cihazda olup bulutta olmayan tahviller korunur (bkz. mergeBondsFrom). */
+/**
+ * Buluttaki durumu bu cihazdakiyle kayıt kayıt birleştirir (bkz. sync-merge.js). Bu cihazda buluttakinden
+ * yeni bilgi kaldıysa true döner: birleşik durum buluta yazılmalı.
+ */
 function applyCloudState(remoteState) {
   applyingCloudState = true;
-  let keptLocal = false;
   try {
-    const local = getState();
-    const localBonds = { bonds: local.bonds, deletedBondIds: local.deletedBondIds };
-    importJSON(JSON.stringify(remoteState), 'replace');
-    keptLocal = mergeBondsFrom(localBonds);
-  } finally {
-    applyingCloudState = false;
-  }
-  // Bulut eski bir yazımla tahvili kaybetmişse, korunan tahvil buluta geri yazılır.
-  if (keptLocal) scheduleCloudSave();
-}
-
-/** Yazmadan önce: başka bir cihaz bu arada yazdıysa onun tahvilleri bu cihaza eklenir. */
-async function mergeNewerCloudRecords() {
-  const remote = await readCloudState(sessionUser.id);
-  if (!remote?.updated_at || remote.updated_at === lastCloudUpdatedAt) return false;
-  applyingCloudState = true;
-  try {
-    return mergeBondsFrom(remote.state_json);
+    return adoptCloudState(remoteState);
   } finally {
     applyingCloudState = false;
   }
@@ -246,16 +233,25 @@ async function mergeNewerCloudRecords() {
 
 async function enqueueCloudSave() {
   if (!sessionUser || !cloudReady || applyingCloudState) return;
-  let merged = false;
+  let adopted = false;
   // Bir başarısız ağ yazımı sıradaki eşitlemeleri kilitlemesin.
   saveQueue = saveQueue.catch(() => {}).then(async () => {
-    merged = await mergeNewerCloudRecords();
-    await writeCloudState(JSON.parse(JSON.stringify(getState())));
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const remote = await readCloudState(sessionUser.id);
+      if (remote?.updated_at && remote.updated_at !== lastCloudUpdatedAt) {
+        // Başka bir cihaz bu arada yazdı: önce onun kayıtları bu cihazdakilerle birleştirilir, sonra yazılır.
+        lastCloudUpdatedAt = remote.updated_at;
+        applyCloudState(remote.state_json);
+        adopted = true;
+      }
+      if (await writeCloudState(JSON.parse(JSON.stringify(getState())), remote?.updated_at || null)) return;
+    }
+    throw new Error('Bulut durumu art arda değişti; sonraki kayıtta yeniden denenecek.');
   });
   try {
     await saveQueue;
-    // Başka cihazdan gelen tahvil eklendiyse ekran yenilenir.
-    if (merged) await render();
+    // Başka cihazdan gelen kayıt eklendiyse ekran yenilenir.
+    if (adopted) await render();
   } catch (error) {
     console.error('Bulut eşitleme hatası', error);
     toast('Cihaza kaydedildi; buluta eşitlenemedi. İnterneti kontrol et.');
@@ -278,7 +274,8 @@ async function pullCloudChanges() {
     if (!remote) return;
     if (remote.updated_at && remote.updated_at !== lastCloudUpdatedAt) {
       lastCloudUpdatedAt = remote.updated_at;
-      applyCloudState(remote.state_json);
+      // Bu cihazda buluttakinden yeni kayıt kaldıysa (ör. eski bir yazım onu silmişse) geri yazılır.
+      if (applyCloudState(remote.state_json)) scheduleCloudSave();
       await render();
     }
   } catch (error) {
@@ -313,9 +310,10 @@ async function startAuthenticatedSession(user) {
       h('div', { class: 'spinner' }), h('p', {}, 'Portföy bulutla eşitleniyor…')));
     try {
       const remote = await readCloudState(user.id);
+      let localNewer = false;
       if (remote) {
         lastCloudUpdatedAt = remote.updated_at;
-        applyCloudState(remote.state_json);
+        localNewer = applyCloudState(remote.state_json);
       } else if (hasLocalPortfolio(getState())) {
         // İlk giriş kayıtların bulunduğu PC'den yapılır; mevcut işlemler ilk kez buluta taşınır.
         await writeCloudState(JSON.parse(JSON.stringify(getState())));
@@ -324,6 +322,8 @@ async function startAuthenticatedSession(user) {
       }
 
       cloudReady = true;
+      // Bu cihazda buluttakinden yeni kayıt kaldıysa buluta yazılır.
+      if (localNewer) scheduleCloudSave();
       // Site açılmayan günlerin değeri sunucuda kaydedilir; eksik günler buradan doldurulur.
       await fillServerValueGaps(user.id);
       // Günlük bildirim için son Midas adetleri hesaba yüklenir.
