@@ -159,7 +159,9 @@ function showMainUI(user) {
     status.className = 'auth-sync';
     $('.topbar-actions')?.prepend(status);
   }
-  status.textContent = `Bulut · ${user.email || 'Giriş yapıldı'}`;
+  // E-posta ekranda kısaltılır (ekran paylaşımında ya da ekran görüntüsünde tamamı görünmesin).
+  const masked = String(user.email || '').replace(/^(.{1,2})[^@]*(@.+)$/, '$1•••$2');
+  status.textContent = `Bulut · ${masked || 'Giriş yapıldı'}`;
   status.title = 'Portföy kayıtları Supabase hesabınla eşitleniyor';
 
   let quoteTime = $('#quoteTime');

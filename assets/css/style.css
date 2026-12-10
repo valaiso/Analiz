@@ -432,9 +432,8 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
   .sidebar-nav::-webkit-scrollbar { display: none; }
   .nav-section { display: contents; }
   .nav-heading { display: none; }
-  /* Telefonda 5 sekme: İşlemler ve Fonlar gizlenir, Ayarlar gösterilir. */
+  /* Dar ekranda menü alta iner; Ayarlar da sekme olur. İşlemler ve Fonlar yalnızca dokunmatik telefonda gizlenir. */
   .nav-section-settings { display: contents; }
-  .tab-desktop-only { display: none; }
   .tab { width: auto; min-width: 0; min-height: 56px; flex: 1 1 0; flex-direction: column; justify-content: center; gap: 3px; padding: 5px 4px; border: 0; border-radius: 8px; font-size: .68rem; }
   .tab[aria-selected="true"] { border: 0; }
   .nav-icon { flex: 0 0 auto; font-size: 1.05rem; }
@@ -1053,4 +1052,9 @@ html[data-theme="dark"] .cls-fon { --cls: #3b7ddd; } html[data-theme="dark"] .cl
 /* Yalnızca bilgisayarda: tahvil/eurobond dekont yapıştırma alanları telefonda gösterilmez. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) {
   .pc-only { display: none !important; }
+}
+
+/* Telefonda 5 sekme: İşlemler ve Fonlar gizlenir. Bilgisayarda pencere daraltılınca menüde kalırlar. */
+@media (max-width: 900px) and (hover: none) and (pointer: coarse) {
+  .tab-desktop-only { display: none; }
 }
