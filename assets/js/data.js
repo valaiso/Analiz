@@ -36,8 +36,9 @@ async function getJSON(path, { bypassCache = false } = {}) {
 
 /**
  * Uygulama açılışında gereken küçük dosyaları yükler. Fonlar hafif listeden (funds-lite.json: ad, tür,
- * kategori, fiyat) gelir; getiri, risk, varlık dağılımı ve ücretler Fonlar sayfası ya da fon kartı açılınca
- * ensureFullFunds() ile yüklenir. Hafif liste yoksa (eski yayın) tam liste kullanılır.
+ * kategori, fiyat, ücret/stopaj, BIST hisse payı) gelir; getiri, risk, varlık dağılımı ve kategori sıraları
+ * Fonlar sayfası ya da fon kartı açılınca ensureFullFunds() ile yüklenir. Hafif liste yoksa (eski yayın) tam
+ * liste kullanılır.
  */
 export async function loadCore({ bypassCache = false } = {}) {
   const opt = { bypassCache };
@@ -75,7 +76,7 @@ export async function loadCore({ bypassCache = false } = {}) {
 
 let fullFundsLoading = null;
 
-/** Tam fon listesi (getiri, risk, varlık dağılımı, ücret): yüklüyse hemen döner. Yeni yüklendiyse true. */
+/** Tam fon listesi (getiri, risk, varlık dağılımı, kategori sırası): yüklüyse hemen döner. Yeni yüklendiyse true. */
 export function ensureFullFunds() {
   if (DB.fundsFull) return Promise.resolve(false);
   if (!fullFundsLoading) {
