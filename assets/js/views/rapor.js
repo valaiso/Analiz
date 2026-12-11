@@ -305,7 +305,8 @@ function taxSection() {
         [coupons.tlTRY > 0 ? `TL tahvil kuponu ${tl(coupons.tlTRY)}` : '', div.domesticNet > 0 ? `yurt içi temettü (net) ${tl(div.domesticNet)}` : '']
           .filter(Boolean).join(' · ')],
     ];
-    body.replaceChildren(
+    // replaceChildren null'u ve dizileri metne çevirir: boş öğeler atılır, uyarılar tek tek eklenir.
+    body.replaceChildren(...[
       h('div', { class: 'table-wrap' }, h('table', { class: 'tax-table' },
         h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Gelir'), h('th', {}, 'Tutar'), h('th', { style: 'text-align:left' }, 'Durum'))),
         h('tbody', {}, rows.map(([label, amount, state, note]) => h('tr', {},
@@ -321,13 +322,14 @@ function taxSection() {
             h('td', { style: 'text-align:left' }, fmtDate(row.date)), h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, row.code)),
             h('td', {}, fmtUnits(row.units)), h('td', {}, tl(row.proceeds)), h('td', {}, tl(row.cost)),
             h('td', {}, row.indexed ? tl(row.indexedCost) : '—'), h('td', { class: row.gain >= 0 ? 'up' : 'down' }, tlSigned(row.gain)))))))) : null,
-      [...sales.problems, coupons.missingRate ? 'Bazı kuponların kuru sitede yok; o kuponlar toplama girmedi' : '']
+      ...[...sales.problems, coupons.missingRate ? 'Bazı kuponların kuru sitede yok; o kuponlar toplama girmedi' : '']
         .filter(Boolean).map((text) => h('div', { class: 'notice warn' }, text)),
       h('p', { class: 'dim', style: 'margin:0;font-size:.75rem' },
         `Tahmindir. Satışlarda alış ve satış bedeli işlem günü geçerli ${sales.official ? 'TCMB döviz alış kuruyla' : 'dolar kuruyla (TCMB kuru sitede yoksa piyasa kuru)'} `
         + 'TL’ye çevrilir; Yİ-ÜFE artışı %10’u geçtiyse maliyet endekslenir; aynı yılın zararı kazançtan düşülür. '
         + 'Satışlar Midas işlem geçmişinden okunur; geçmiş bu cihazda yoksa görünmez. '
-        + `Beyanname ${year + 1} Mart ayında verilir; kesin tutar için aracı kurumun yıllık vergi raporuna ve bir mali müşavire başvur.`));
+        + `Beyanname ${year + 1} Mart ayında verilir; kesin tutar için aracı kurumun yıllık vergi raporuna ve bir mali müşavire başvur.`),
+    ].filter(Boolean));
   };
   select.addEventListener('change', draw);
   draw();
