@@ -4,7 +4,7 @@ import {
   h, bigTL, pct, pctSigned, money, num, cls, isNum, colorAt, debounce, openModal, fmtDate, addDays, toast,
 } from '../util.js';
 import {
-  DB, loadHistory, loadHistories, cachedHistory, priceAtIndex, lastIndex, indexForDate,
+  DB, loadHistory, loadHistories, cachedHistory, priceAtIndex, lastIndex, indexForDate, ensureFullFunds,
 } from '../data.js';
 import { lineChart, donutWithLegend, scatterChart, correlationTable } from '../charts.js';
 import { dailyReturns, correlation } from '../portfolio.js';
@@ -34,6 +34,8 @@ function yuzdelikMetni(fund) {
 /* ------------------------------------------------------------ fon detay penceresi */
 
 export async function showFundDetail(code, ctx) {
+  // Fon kartı getiri, risk ve ücretleri gösterir: açılışta yüklenmeyen tam listeyi ister.
+  await ensureFullFunds().catch((error) => console.warn('Tam fon listesi yüklenemedi', error));
   const fund = DB.byCode.get(code);
   if (!fund) return;
 

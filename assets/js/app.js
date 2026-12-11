@@ -1,7 +1,7 @@
 /* Uygulama çatısı: veri yükleme, sekme yönlendirme, tema ve Supabase eşitlemesi. */
 
 import { $, h, fmtDate, toast } from './util.js';
-import { loadCore, loadHistories, refreshData, DB, cleanupLocalMarketAssets } from './data.js';
+import { loadCore, loadHistories, refreshData, DB, cleanupLocalMarketAssets, ensureFullFunds } from './data.js';
 import { analyze } from './portfolio.js';
 import {
   transactions,
@@ -29,7 +29,7 @@ const VIEWS = {
   kiyaslama: { render: renderKiyaslama, needsAnalysis: true },
   risk: { render: renderRisk, needsAnalysis: true },
   islemler: { render: renderIslemler, needsAnalysis: false },
-  fonlar: { render: renderFonlar, needsAnalysis: true },
+  fonlar: { render: renderFonlar, needsAnalysis: true, needsFullFunds: true },
   rapor: { render: renderRapor, needsAnalysis: false },
   ayarlar: { render: renderAyarlar, needsAnalysis: false },
 };
@@ -604,6 +604,11 @@ async function render({ preserveScroll = false, runChecks = false } = {}) {
         .map((tx) => tx.code);
       const marketCodes = [...new Set([...positions, ...sameDayTradeCodes].filter(Boolean))];
       if (marketCodes.length) await loadHistories(marketCodes);
+    }
+    // Fonlar sayfası tam fon listesini (getiri, risk, dağılım) ister; açılışta yalnızca hafif liste yüklenir.
+    if (view.needsFullFunds && !DB.fundsFull) {
+      app.replaceChildren(h('div', { class: 'loading' }, h('div', { class: 'spinner' }), h('p', {}, 'Fon listesi yükleniyor…')));
+      await ensureFullFunds();
     }
     if (view.needsAnalysis || checksInBackground) {
       const txs = transactions();

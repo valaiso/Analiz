@@ -34,15 +34,23 @@ async function getJSON(path, { bypassCache = false } = {}) {
   return res.json();
 }
 
-/** Uygulama açılışında gereken küçük dosyaları yükler. */
+/**
+ * Uygulama açılışında gereken küçük dosyaları yükler. Fonlar hafif listeden (funds-lite.json: ad, tür,
+ * kategori, fiyat) gelir; getiri, risk, varlık dağılımı ve ücretler Fonlar sayfası ya da fon kartı açılınca
+ * ensureFullFunds() ile yüklenir. Hafif liste yoksa (eski yayın) tam liste kullanılır.
+ */
 export async function loadCore({ bypassCache = false } = {}) {
   const opt = { bypassCache };
-  const [funds, calendar, benchmarks, meta] = await Promise.all([
-    getJSON('funds.json', opt),
+  const fundsList = getJSON('funds-lite.json', opt).then((list) => ({ list, full: false }))
+    .catch(() => getJSON('funds.json', opt).then((list) => ({ list, full: true })));
+  const [{ list: funds, full }, calendar, benchmarks, meta] = await Promise.all([
+    fundsList,
     getJSON('calendar.json', opt),
     getJSON('benchmarks.json', opt).catch(() => ({})),
     getJSON('meta.json', opt).catch(() => ({})),
   ]);
+  DB.fundsFull = full;
+  fullFundsLoading = null;
   DB.calendar = calendar;
   DB.benchmarks = benchmarks || {};
   DB.meta = meta || {};
@@ -63,6 +71,27 @@ export async function loadCore({ bypassCache = false } = {}) {
   DB.funds = [...funds, ...localFunds];
   DB.byCode = new Map(DB.funds.map((f) => [f.code, f]));
   return DB;
+}
+
+let fullFundsLoading = null;
+
+/** Tam fon listesi (getiri, risk, varlık dağılımı, ücret): yüklüyse hemen döner. Yeni yüklendiyse true. */
+export function ensureFullFunds() {
+  if (DB.fundsFull) return Promise.resolve(false);
+  if (!fullFundsLoading) {
+    fullFundsLoading = getJSON('funds.json').then((full) => {
+      for (const fund of Array.isArray(full) ? full : []) {
+        const existing = DB.byCode.get(fund.code);
+        if (!existing) {
+          DB.funds.push(fund);
+          DB.byCode.set(fund.code, fund);
+        } else if (!existing.localMarketData) Object.assign(existing, fund);
+      }
+      DB.fundsFull = true;
+      return true;
+    }).finally(() => { fullFundsLoading = null; });
+  }
+  return fullFundsLoading;
 }
 
 function readLocalAssets() {

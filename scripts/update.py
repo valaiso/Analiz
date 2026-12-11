@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmarks
 import buckets
 from categorize import categorize
+from fund_lists import lite_funds
 from tefas import Tefas, KIND_LABELS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -528,6 +529,8 @@ def build_site(conn: sqlite3.Connection, out_dir: Path, years: int) -> dict:
     print(f"[ücret] {attach_fees(funds_out, fee_table)} fona yönetim ücreti ve stopaj eklendi (kaynak: {fee_source})", flush=True)
 
     _write_json(data_dir / "funds.json", funds_out)
+    # Açılışta yüklenen hafif liste; tam liste yalnızca Fonlar sayfası açılınca okunur.
+    _write_json(data_dir / "funds-lite.json", lite_funds(funds_out))
     _write_json(data_dir / "calendar.json", calendar)
 
     # Benchmarks

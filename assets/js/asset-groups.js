@@ -140,7 +140,8 @@ export function fundTypeLabel(code) {
 export function fundStopajRate(code, holdingStartDate = '', today = new Date().toISOString().slice(0, 10)) {
   const meta = DB.byCode.get(String(code || '').toLocaleUpperCase('tr')) || {};
   const name = String(meta.name || '').toLocaleUpperCase('tr');
-  const bistEquityPct = Number(meta.alloc?.['Hisse Senedi']) || 0;
+  // Hafif fon listesinde varlık dağılımı yok; BIST hisse payı `eq` alanında gelir.
+  const bistEquityPct = Number(meta.alloc?.['Hisse Senedi'] ?? meta.eq) || 0;
   if (name.includes('HİSSE SENEDİ YOĞUN') || bistEquityPct >= 80) {
     return { rate: 0, reason: 'Hisse senedi yoğun fon · %0' };
   }
