@@ -6,12 +6,13 @@ import {
 import { DB } from '../data.js';
 import {
   settings, setSetting, exportJSON, importJSON, resetAll, addTransaction,
-  allTransactions, daysSinceBackup,
+  allTransactions, daysSinceBackup, cashflows, dividends, bonds,
 } from '../store.js';
 import { sectionCard, toneCard } from './common.js';
 import { lastDataChecks } from '../verify.js';
 import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, syncPushSubscription, registeredDeviceCount } from '../push.js';
-import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue } from '../bonds.js';
+import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue, portfolioHistory, bondValueNative } from '../bonds.js';
+import { exportTables, toCsv, EXPORT_CHOICES } from '../export-csv.js';
 
 /**
  * Sayıyı hem Türkçe hem İngilizce yazımdan okur.
@@ -146,6 +147,26 @@ function csvImportDialog({ onImported, onClose }) {
     h('div', { class: 'btn-row', style: 'justify-content:flex-end' },
       h('button', { class: 'btn', type: 'button', onclick: () => onClose?.() }, 'Kapat'),
       h('button', { class: 'btn btn-primary', type: 'button', onclick: iceAktar }, 'İçe Aktar')));
+}
+
+/** Verileri Excel'de açılan CSV olarak indirme (seçilen tablo ya da hepsi tek dosyada). */
+function csvExportRow() {
+  const choice = h('select', { 'aria-label': 'İndirilecek veri' },
+    EXPORT_CHOICES.map(([value, label]) => h('option', { value }, label)));
+  const download = () => {
+    const today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+    const tables = exportTables({
+      transactions: allTransactions(), cashflows: cashflows(), dividends: dividends(), bonds: bonds(),
+      history: portfolioHistory(), bondValue: bondValueNative, today,
+    });
+    const key = choice.value;
+    const picked = key === 'hepsi' ? Object.values(tables) : [tables[key]];
+    downloadText(`analiz-${key}-${today}.csv`, toCsv(picked), 'text/csv');
+    toast('CSV indirildi; Excel’de açabilirsin');
+  };
+  return h('div', { class: 'btn-row', style: 'margin-top:12px;align-items:center' },
+    h('span', { class: 'dim' }, 'Excel için indir:'), choice,
+    h('button', { class: 'btn', type: 'button', onclick: download }, '↓ CSV indir'));
 }
 
 export function renderAyarlar(ctx) {
@@ -344,7 +365,8 @@ export function renderAyarlar(ctx) {
           }));
         },
       }, 'Excel/CSV\'den Ekle'),
-      fileInput)));
+      fileInput),
+    csvExportRow()));
 
   /* ----------------------------------------------------------------- veri durumu */
 
