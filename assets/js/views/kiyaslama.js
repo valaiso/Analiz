@@ -48,8 +48,9 @@ export function renderKiyaslama(ctx) {
   }
 
   const root = h('div', { class: 'stack' });
-  // EUR/TL yalnızca eurobond değerlemesi için; kıyaslamada gösterilmez.
-  const available = Object.keys(DB.benchmarks || {}).filter((key) => key !== 'EURTRY');
+  // EUR/TL yalnızca eurobond değerlemesi için; gizli seriler (TCMB kuru, Yİ-ÜFE) vergi hesabı için. Kıyaslamada gösterilmez.
+  const available = Object.keys(DB.benchmarks || {})
+    .filter((key) => key !== 'EURTRY' && !DB.benchmarks[key]?.hidden && DB.benchmarks[key]?.values?.length);
   const selected = new Set(available.filter((key) => !savedHidden.has(key)));
 
   /* --------------------------------------------------------- grafik ve kontroller */

@@ -33,6 +33,11 @@ DEPOSIT_SERIES = "TP.TRY.MT02"
 # 6 aya kadar vadeli TL mevduatta stopaj (Cumhurbaşkanı kararları): 1 Şubat 2025'ten %15, 9 Temmuz 2025'ten %17,5.
 # Seri 1 Şubat 2025'ten başlar; öncesinin oranları burada tutulmuyor.
 DEPOSIT_TAX = (("2025-02-01", 0.15), ("2025-07-09", 0.175))
+# Vergi beyanı özeti için (kıyas çizgisi değil, sitede gizli seriler):
+# Yİ-ÜFE genel endeksi (2003=100): yurt dışı hisse/ETF satışında maliyet endekslemesi (GVK 81).
+YIUFE_SERIES = "TP.TUFE1YI.T1"
+# TCMB döviz alış kuru (USD): yurt dışı menkul kıymetin alış ve satış bedeli bu kurla TL'ye çevrilir.
+TCMB_USD_SERIES = "TP.DK.USD.A.YTL"
 EVDS3_URL = "https://evds3.tcmb.gov.tr/igmevdsms-dis/series={series}&startDate={start}&endDate={end}&type=json"
 # TÜİK Ocak 2026 verisiyle TÜFE'yi 2025=100 bazına taşıdı ve TP.FG.J0 arşive alındı (son ay
 # Ocak 2026). TCMB 2003=100 genel endeksi TP.GENENDEKS.T1 olarak sürdürüyor: geçmişi TP.FG.J0 ile
@@ -292,17 +297,38 @@ def _parse_evds_day(raw_date: object) -> dt.date | None:
 
 def deposit_rates(start: dt.date, end: dt.date) -> dict[str, float]:
     """TL mevduat faizi (3 aya kadar vadeli, haftalık, brüt yıllık %) {'YYYY-MM-DD': oran}; anahtar yoksa boş."""
+    return evds_daily(DEPOSIT_SERIES, start, end, "Mevduat faizi")
+
+
+def tcmb_usd_rates(start: dt.date, end: dt.date) -> dict[str, float]:
+    """TCMB USD döviz alış kuru {'YYYY-MM-DD': kur}; anahtar yoksa boş."""
+    return evds_daily(TCMB_USD_SERIES, start, end, "TCMB dolar kuru")
+
+
+def yiufe_monthly(start: dt.date, end: dt.date) -> dict[str, float]:
+    """Yİ-ÜFE aylık endeksi {'YYYY-MM': değer}; anahtar yoksa boş."""
+    if not os.environ.get("EVDS_API_KEY", "").strip():
+        print("  Yİ-ÜFE atlandi: EVDS_API_KEY tanimli degil", flush=True)
+        return {}
+    values, errors = _fetch_tufe_series(YIUFE_SERIES, start, end)
+    for error in errors:
+        print(f"  Yİ-ÜFE alinamadi: {error}", flush=True)
+    return {day.strftime("%Y-%m"): round(value, 4) for day, value in sorted(values.items())}
+
+
+def evds_daily(series: str, start: dt.date, end: dt.date, label: str) -> dict[str, float]:
+    """Günlük ya da haftalık EVDS serisi {'YYYY-MM-DD': değer}; anahtar yoksa ya da alınamazsa boş."""
     key = os.environ.get("EVDS_API_KEY", "").strip()
     if not key:
-        print("  Mevduat faizi atlandi: EVDS_API_KEY tanimli degil", flush=True)
+        print(f"  {label} atlandi: EVDS_API_KEY tanimli degil", flush=True)
         return {}
-    url = EVDS3_URL.format(series=DEPOSIT_SERIES, start=start.strftime("%d-%m-%Y"), end=end.strftime("%d-%m-%Y"))
+    url = EVDS3_URL.format(series=series, start=start.strftime("%d-%m-%Y"), end=end.strftime("%d-%m-%Y"))
     try:
         data = _get_json(url, headers={"key": key})
     except Exception as exc:  # noqa: BLE001  (hata metni anahtarı içermez)
-        print(f"  Mevduat faizi cekilemedi: {type(exc).__name__}", flush=True)
+        print(f"  {label} cekilemedi: {type(exc).__name__}", flush=True)
         return {}
-    column = DEPOSIT_SERIES.lower().replace(".", "_")
+    column = series.lower().replace(".", "_")
     out: dict[str, float] = {}
     for item in data.get("items", []) if isinstance(data, dict) else []:
         if not isinstance(item, dict):
@@ -417,7 +443,7 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
     """
     series: dict[str, dict] = {}
 
-    def add(key: str, label: str, unit: str, raw: dict[str, float]) -> None:
+    def add(key: str, label: str, unit: str, raw: dict[str, float], hidden: bool = False) -> None:
         if not raw:
             print(f"  {label}: veri yok, atlandi", flush=True)
             return
@@ -430,6 +456,8 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
             "values": [round(aligned.get(d), 6) if aligned.get(d) is not None else None
                        for d in days],
         }
+        if hidden:
+            series[key]["hidden"] = True       # kıyaslamada çizilmez; vergi hesabı için
         print(f"  {label}: {len(raw)} ham nokta -> {len(aligned)} hizali gun", flush=True)
 
     # BIST 100: temettüler dahil getiri endeksi (portföyün getirisi de temettü dahil ölçülür).
@@ -485,6 +513,13 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
         add("GRAMALTIN", "Gram Altın (ons × kur)", "TL", gram)
 
     add("TUFE", "TUFE (Enflasyon)", "endeks", tufe_series(start, end))
+
+    # Vergi beyanı özeti için gizli seriler: TCMB dolar alış kuru (günlük) ve Yİ-ÜFE (aylık).
+    add("USDTRY_TCMB", "TCMB dolar alış kuru", "TL", tcmb_usd_rates(start, end), hidden=True)
+    yiufe = yiufe_monthly(dt.date(2015, 1, 1), end)
+    if yiufe:
+        series["YIUFE"] = {"label": "Yİ-ÜFE (2003=100)", "unit": "endeks", "hidden": True, "monthly": yiufe}
+        print(f"  Yİ-ÜFE: {len(yiufe)} ay", flush=True)
 
     # S&P 500, Türk yatırımcının gördüğü haliyle TL'ye çevrilir; temettüler dahil (toplam getiri) endeksi.
     spx_label = "S&P 500 Toplam Getiri (TL)"

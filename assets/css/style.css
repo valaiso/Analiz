@@ -338,6 +338,8 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
 .tooltip .t-row { display: flex; justify-content: space-between; gap: 12px; }
 .tooltip .t-row .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; }
 
+.tax-table .tax-due { color: var(--down); font-weight: 650; }
+.tax-table .tax-ok { color: var(--text-dim); }
 .single-asset-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
 .single-asset-row strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
 .donut-wrap { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }

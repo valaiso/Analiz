@@ -63,5 +63,24 @@ class Mevduat(unittest.TestCase):
             get.assert_not_called()
 
 
+class VergiSerileri(unittest.TestCase):
+    def test_yiufe_aylik_ve_tcmb_kuru_okunur(self):
+        yiufe_reply = {"items": [{"Tarih": "2026-10", "TP_TUFE1YI_T1": "5123.45"}, {"Tarih": "2026-11", "TP_TUFE1YI_T1": "5170,1"}]}
+        with mock.patch.dict(os.environ, {"EVDS_API_KEY": "test"}), \
+                mock.patch.object(benchmarks, "_get_json", return_value=yiufe_reply):
+            self.assertEqual(benchmarks.yiufe_monthly(dt.date(2026, 1, 1), dt.date(2026, 12, 1)),
+                             {"2026-10": 5123.45, "2026-11": 5170.1})
+        usd_reply = {"items": [{"Tarih": "09-12-2026", "TP_DK_USD_A_YTL": "42.5012"}]}
+        with mock.patch.dict(os.environ, {"EVDS_API_KEY": "test"}), \
+                mock.patch.object(benchmarks, "_get_json", return_value=usd_reply):
+            self.assertEqual(benchmarks.tcmb_usd_rates(dt.date(2026, 12, 1), dt.date(2026, 12, 9)), {"2026-12-09": 42.5012})
+
+    def test_anahtar_yoksa_istek_atilmaz(self):
+        with mock.patch.dict(os.environ, {"EVDS_API_KEY": ""}), mock.patch.object(benchmarks, "_get_json") as get:
+            self.assertEqual(benchmarks.yiufe_monthly(dt.date(2026, 1, 1), dt.date(2026, 12, 1)), {})
+            self.assertEqual(benchmarks.tcmb_usd_rates(dt.date(2026, 1, 1), dt.date(2026, 12, 1)), {})
+            get.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

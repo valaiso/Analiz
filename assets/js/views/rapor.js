@@ -3,7 +3,8 @@
 
 import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, isNum, fmtDate, colorAt } from '../util.js';
 import { lineChart } from '../charts.js';
-import { valueHistory, cashflows, dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud } from '../store.js';
+import { valueHistory, cashflows, dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud, allTransactions, bonds } from '../store.js';
+import { declarationYear, foreignSales, dividendSummary, couponSummary, limitsFor, US_DIVIDEND_TAX } from '../tax-report.js';
 import { buildMonthlyReport, reportMonths, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
 import { tonedSection } from './common.js';
 import { portfolioHistory, portfolioFlows } from '../bonds.js';
@@ -261,6 +262,77 @@ export function renderRapor() {
     intro.classList.add('no-print');
     root.append(intro, holder);
   }
+  root.append(taxSection());
   return root;
+}
+
+/* ------------------------------------------------------------ vergi beyanı özeti */
+
+/**
+ * Yıllık beyanname için tahmini özet: yurt dışı ETF satış kazancı, yurt dışı temettü, eurobond kuponu.
+ * Hesap tax-report.js'te; burada yalnızca gösterilir. Yazdırılan aylık rapora girmez.
+ */
+function taxSection() {
+  const today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+  const body = h('div', { class: 'stack' });
+  const years = [declarationYear(today), declarationYear(today) - 1];
+  const select = h('select', { 'aria-label': 'Gelir yılı' },
+    years.map((year) => h('option', { value: String(year) }, `${year} gelirleri · beyan Mart ${year + 1}`)));
+  const status = (needed, text) => h('span', { class: needed ? 'tax-due' : 'tax-ok' }, text);
+  const draw = () => {
+    const year = Number(select.value);
+    const limits = limitsFor(year);
+    const sales = foreignSales(allTransactions(), year);
+    const div = dividendSummary(dividends(), year);
+    const coupons = couponSummary(bonds(), year, today);
+    const rows = [
+      ['Yurt dışı hisse/ETF satış kazancı', sales.rows.length ? tlSigned(sales.gain) : '—',
+        sales.gain > 0 ? status(true, 'Beyan edilir (istisna yok)')
+          : status(false, sales.rows.length ? 'Kazanç yok, beyan gerekmez' : 'Bu yıl satış yok'),
+        sales.rows.length ? `${sales.rows.length} satış · satış bedeli ${tl(sales.proceeds)}`
+          + `${sales.rows.some((row) => row.indexed) ? ' · maliyet Yİ-ÜFE ile endekslendi' : ''}` : ''],
+      ['Yurt dışı temettü (brüt, tahmini)', div.foreignCount ? tl(div.foreignGross) : '—',
+        div.foreignGross > limits.foreignIncome
+          ? status(true, `Beyan edilir; ABD’de kesilen ~${tl(div.foreignTaxPaid)} vergi mahsup edilebilir`)
+          : status(false, `${tl(limits.foreignIncome)} sınırının altında, beyan edilmez`),
+        div.foreignCount ? `hesaba geçen net ${tl(div.foreignNet)} · ABD vergisi %${Math.round(US_DIVIDEND_TAX * 100)} varsayıldı` : ''],
+      ['Eurobond kuponu (TL karşılığı)', coupons.euroTRY > 0 ? tl(coupons.euroTRY) : '—',
+        coupons.euroTRY > limits.withheldIncome
+          ? status(true, 'Beyan edilir (stopaj %0, tevkifata tabi gelir sınırı aşıldı)')
+          : status(false, `${tl(limits.withheldIncome)} sınırının altında, beyan edilmez`),
+        coupons.rows.some((row) => row.currency !== 'TRY' && row.expected) ? 'yıl sonuna kadarki beklenen kuponlar dahil' : ''],
+      ['Fon, BIST hissesi, TL devlet tahvili', '—', status(false, 'Stopaj nihai vergidir, beyan edilmez'),
+        [coupons.tlTRY > 0 ? `TL tahvil kuponu ${tl(coupons.tlTRY)}` : '', div.domesticNet > 0 ? `yurt içi temettü (net) ${tl(div.domesticNet)}` : '']
+          .filter(Boolean).join(' · ')],
+    ];
+    body.replaceChildren(
+      h('div', { class: 'table-wrap' }, h('table', { class: 'tax-table' },
+        h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Gelir'), h('th', {}, 'Tutar'), h('th', { style: 'text-align:left' }, 'Durum'))),
+        h('tbody', {}, rows.map(([label, amount, state, note]) => h('tr', {},
+          h('td', { style: 'text-align:left' }, label, note ? h('div', { class: 'dim', style: 'font-size:.75rem' }, note) : null),
+          h('td', {}, amount),
+          h('td', { style: 'text-align:left' }, state)))))),
+      sales.rows.length ? h('details', {},
+        h('summary', {}, `Satışların ayrıntısı (${sales.rows.length})`),
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Tarih'), h('th', { style: 'text-align:left' }, 'Kod'),
+            h('th', {}, 'Adet'), h('th', {}, 'Satış bedeli'), h('th', {}, 'Maliyet'), h('th', {}, 'Endeksli maliyet'), h('th', {}, 'Kazanç'))),
+          h('tbody', {}, sales.rows.map((row) => h('tr', {},
+            h('td', { style: 'text-align:left' }, fmtDate(row.date)), h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, row.code)),
+            h('td', {}, fmtUnits(row.units)), h('td', {}, tl(row.proceeds)), h('td', {}, tl(row.cost)),
+            h('td', {}, row.indexed ? tl(row.indexedCost) : '—'), h('td', { class: row.gain >= 0 ? 'up' : 'down' }, tlSigned(row.gain)))))))) : null,
+      [...sales.problems, coupons.missingRate ? 'Bazı kuponların kuru sitede yok; o kuponlar toplama girmedi' : '']
+        .filter(Boolean).map((text) => h('div', { class: 'notice warn' }, text)),
+      h('p', { class: 'dim', style: 'margin:0;font-size:.75rem' },
+        `Tahmindir. Satışlarda alış ve satış bedeli işlem günü geçerli ${sales.official ? 'TCMB döviz alış kuruyla' : 'dolar kuruyla (TCMB kuru sitede yoksa piyasa kuru)'} `
+        + 'TL’ye çevrilir; Yİ-ÜFE artışı %10’u geçtiyse maliyet endekslenir; aynı yılın zararı kazançtan düşülür. '
+        + 'Satışlar Midas işlem geçmişinden okunur; geçmiş bu cihazda yoksa görünmez. '
+        + `Beyanname ${year + 1} Mart ayında verilir; kesin tutar için aracı kurumun yıllık vergi raporuna ve bir mali müşavire başvur.`));
+  };
+  select.addEventListener('change', draw);
+  draw();
+  const section = tonedSection('amber', '§', 'Vergi Beyanı Özeti', 'Yıllık beyannameye girebilecek gelirler · tahmini', select, body);
+  section.classList.add('no-print');
+  return section;
 }
 
