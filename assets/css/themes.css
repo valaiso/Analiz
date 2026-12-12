@@ -1,0 +1,108 @@
+/* Renk temaları. Seçim Ayarlar → Tema'dan yapılır, js/theme.js uygular.
+   Siyah temalarda <html data-theme="dark" data-palette="grafit|yesil|mor">; Mavi temada data-palette
+   yoktur ve style.css'teki renkler (açık / koyu) aynen geçerlidir.
+   Sınıf (--fon…--diger) ve grafik (--c1…--c8) sıraları renk körlüğü, parlaklık ve kontrast
+   denetiminden geçirilmiştir; tek tek değiştirilirse yan yana gelen renkler karışabilir. */
+
+/* Grafit — ana tema: düz siyah-gri zemin, mavi ve turuncu */
+html[data-theme="dark"][data-palette="grafit"], .theme-preview[data-palette="grafit"] {
+  --bg: #0f0f0f; --surface: #191919; --surface-2: #222222; --border: #2c2c2c;
+  --text: #f2f2f2; --text-dim: #a0a0a0; --accent: #4e81df; --accent-soft: #1b2438; --on-accent: #ffffff;
+  --teal: #d2622e; --teal-soft: #2e1c13;
+  --up: #4caf50; --up-soft: #17271a; --down: #e26a63; --down-soft: #2f1b1a; --warn: #d9a441; --warn-soft: #2a2214;
+  --fon: #4087de; --hisse: #d55c27; --etf: #0b936b; --kripto: #d65e9d; --nakit: #b18904; --diger: #6b6a66;
+  --c1: #4c94ec; --c2: #e36935; --c3: #24ab7e; --c4: #ca8f12;
+  --c5: #c85291; --c6: #3d9a45; --c7: #967ceb; --c8: #d3505d;
+  --shade1: #2f62b8; --shade2: #4e81df; --shade3: #3a70cc; --shade4: #274f96; --shade5: #5b8be4; --shade6: #1f4280;
+  --hero: #191919;
+  --hero-box: #222222; --hero-line: #2f2f2f;
+}
+
+/* Yeşil — yeşile çalan siyah zemin, zümrüt yeşili vurgu */
+html[data-theme="dark"][data-palette="yesil"], .theme-preview[data-palette="yesil"] {
+  --bg: #070c0a; --surface: #0f1714; --surface-2: #17221d; --border: #21312a;
+  --text: #e8f3ee; --text-dim: #92a89e; --accent: #16a886; --accent-soft: #0c2a22; --on-accent: #04140f;
+  --teal: #d9a441; --teal-soft: #2a2312;
+  --up: #6fc24a; --up-soft: #18260f; --down: #ef6a6a; --down-soft: #2d1717; --warn: #dba23a; --warn-soft: #2a2210;
+  --fon: #049d7b; --hisse: #d55c27; --etf: #4087de; --kripto: #cc5594; --nakit: #b18904; --diger: #6a7a73;
+  --c1: #17a478; --c2: #468de5; --c3: #dc632e; --c4: #c14c8b;
+  --c5: #ca8f12; --c6: #cc4a57; --c7: #9076e4; --c8: #36933f;
+  --shade1: #057a60; --shade2: #049d7b; --shade3: #06896b; --shade4: #075f4b; --shade5: #0b9477; --shade6: #064a3b;
+  --hero: linear-gradient(135deg, #05221a 0%, #0a4534 55%, #0f7a5c 100%);
+  --hero-box: rgba(255,255,255,.08); --hero-line: rgba(255,255,255,.16);
+}
+
+/* Mor — mora çalan siyah zemin, mor ve pembe vurgu */
+html[data-theme="dark"][data-palette="mor"], .theme-preview[data-palette="mor"] {
+  --bg: #0b0912; --surface: #15111f; --surface-2: #1f1a2e; --border: #2e2743;
+  --text: #eeeaf8; --text-dim: #a39abd; --accent: #8d6bef; --accent-soft: #241b42; --on-accent: #ffffff;
+  --teal: #e0609f; --teal-soft: #331828;
+  --up: #3fbf85; --up-soft: #10281e; --down: #f2686f; --down-soft: #32171d; --warn: #dfa544; --warn-soft: #2d2213;
+  --fon: #8a70dd; --hisse: #d55c27; --etf: #1394ba; --kripto: #d05386; --nakit: #b18904; --diger: #716a86;
+  --c1: #9076e4; --c2: #dc632e; --c3: #11a19b; --c4: #cc4a57;
+  --c5: #468de5; --c6: #ca8f12; --c7: #c14c8b; --c8: #36933f;
+  --shade1: #6a4fc0; --shade2: #8a70dd; --shade3: #7a5fd0; --shade4: #553da3; --shade5: #9a82e4; --shade6: #443087;
+  --hero: linear-gradient(135deg, #1a0f38 0%, #3a2180 55%, #7a3fc4 100%);
+  --hero-box: rgba(255,255,255,.09); --hero-line: rgba(255,255,255,.18);
+}
+
+/* Üç siyah temada ortak: bölüm, varlık sınıfı ve logo renkleri temadan gelir. */
+html[data-theme="dark"][data-palette] {
+  --brand: var(--fon); --brand-2: var(--fon); --brand-3: var(--fon);
+  --c9: var(--text-dim); --c10: var(--diger); --sp500: #c9cdd6;
+  --type1: var(--c1); --type2: var(--c2); --type3: var(--c3); --type4: var(--c4);
+  --type5: var(--c5); --type6: var(--c6); --type7: var(--c7); --type8: var(--c8);
+  --shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 24px rgba(0,0,0,.18);
+}
+html[data-theme="dark"][data-palette] :is(.sec-blue, .sec-indigo, .sec-slate) { --sec: var(--fon); }
+html[data-theme="dark"][data-palette] .sec-teal { --sec: var(--etf); }
+html[data-theme="dark"][data-palette] .sec-orange { --sec: var(--hisse); }
+html[data-theme="dark"][data-palette] .sec-violet { --sec: var(--kripto); }
+html[data-theme="dark"][data-palette] .sec-amber { --sec: var(--nakit); }
+html[data-theme="dark"][data-palette] .sec-green { --sec: var(--up); }
+html[data-theme="dark"][data-palette] .sec-red { --sec: var(--down); }
+html[data-theme="dark"][data-palette] .cls-fon { --cls: var(--fon); }
+html[data-theme="dark"][data-palette] .cls-hisse { --cls: var(--hisse); }
+html[data-theme="dark"][data-palette] .cls-etf { --cls: var(--etf); }
+html[data-theme="dark"][data-palette] .cls-kripto { --cls: var(--kripto); }
+html[data-theme="dark"][data-palette] .cls-nakit { --cls: var(--nakit); }
+html[data-theme="dark"][data-palette] .cls-diger { --cls: var(--diger); }
+html[data-palette] .logo-fon { --logo-bg: var(--shade1); }
+html[data-palette] .logo-hisse { --logo-bg: var(--hisse); }
+html[data-palette] .logo-etf { --logo-bg: var(--etf); }
+html[data-palette] .logo-kripto { --logo-bg: var(--kripto); }
+html[data-palette] .logo-diger { --logo-bg: var(--diger); }
+/* Gece/gündüz düğmesi yalnızca Mavi temada işe yarar. */
+html[data-palette] #themeBtn { display: none; }
+
+/* Grafit düzdür: renkli üst çizgi, degrade ve desen yok. */
+html[data-palette="grafit"] .hero { border: 1px solid var(--border); }
+html[data-palette="grafit"] .hero::after { display: none; }
+html[data-palette="grafit"] .hero .hero-up { color: var(--up); }
+html[data-palette="grafit"] .hero .hero-down { color: var(--down); }
+html[data-palette="grafit"] :is(.sec, .sec-lite) { border-top: 1px solid var(--border); }
+html[data-palette="grafit"] .sec-head, html[data-palette="grafit"] .sec-toggle:hover { background: var(--surface); }
+html[data-palette="grafit"] .fund-tile { border-top-width: 2px; }
+
+/* Ayarlar → Tema: küçük önizlemeli seçenekler */
+.theme-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.theme-option {
+  display: grid; gap: 9px; padding: 8px 8px 10px; border-radius: 12px; cursor: pointer; text-align: center;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: .875rem; font-weight: 650;
+}
+.theme-option:hover { background: var(--surface-2); }
+.theme-option[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-option[aria-checked="true"] .theme-name::before { content: "✓ "; color: var(--accent); }
+.theme-preview {
+  display: grid; gap: 6px; padding: 9px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+}
+.theme-preview[data-palette="mavi"] { --hisse: #ea580c; --etf: #0891b2; }
+.theme-preview i { display: block; border-radius: 4px; }
+.theme-preview .tp-hero { height: 30px; background: var(--hero); border: 1px solid var(--border); }
+.theme-preview .tp-row { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 5px; }
+.theme-preview .tp-row i { height: 8px; background: var(--accent); }
+.theme-preview .tp-row i:nth-child(2) { background: var(--hisse); }
+.theme-preview .tp-row i:nth-child(3) { background: var(--etf); }
+.theme-preview .tp-card { height: 18px; background: var(--surface); border: 1px solid var(--border); }
+@media (max-width: 640px) { .theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }

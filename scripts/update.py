@@ -578,11 +578,11 @@ def _version_assets(out_dir: Path) -> None:
     shutil.copytree(assets, target, ignore=shutil.ignore_patterns("logos"))
     index = out_dir / "index.html"
     html = index.read_text(encoding="utf-8")
-    for old in ('href="assets/css/style.css"', 'src="assets/js/app.js"'):
+    for attr, path in (("href", "assets/css/style.css"), ("href", "assets/css/themes.css"), ("src", "assets/js/app.js")):
+        old = f'{attr}="{path}"'
         if old not in html:
             raise RuntimeError(f"index.html içinde bulunamadı: {old}")
-    html = html.replace('href="assets/css/style.css"', f'href="v/{version}/assets/css/style.css"')
-    html = html.replace('src="assets/js/app.js"', f'src="v/{version}/assets/js/app.js"')
+        html = html.replace(old, f'{attr}="v/{version}/{path}"')
     index.write_text(html, encoding="utf-8")
     print(f"[sürüm] varlıklar v/{version}/ altında", flush=True)
 

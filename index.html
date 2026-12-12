@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="tr">
+<html lang="tr" data-theme="dark" data-palette="grafit">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="TEFAS fonları için portföy takip ve analiz uygulaması. Günlük ve toplam kazanç, dağılım, kıyaslama ve risk analizi.">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#0f0f0f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Analiz">
@@ -22,8 +22,20 @@
     try { var n = +sessionStorage.getItem('fresh-reload') || 0; if (n >= 3) return; sessionStorage.setItem('fresh-reload', String(n + 1)); } catch (e) {}
     location.replace(location.pathname + '?r=' + Date.now() + location.hash);
   };
+  // Seçili tema sayfa çizilmeden uygulanır; kaydı js/theme.js yazar ("mavi|auto"). Kayıt yoksa Grafit kalır.
+  (function () {
+    var saved = [], root = document.documentElement;
+    try { saved = (localStorage.getItem('analiz-tema-v1') || '').split('|'); } catch (e) {}
+    if (saved[0] === 'yesil' || saved[0] === 'mor') root.setAttribute('data-palette', saved[0]);
+    else if (saved[0] === 'mavi') {
+      root.removeAttribute('data-palette');
+      if (saved[1] === 'light' || saved[1] === 'dark') root.setAttribute('data-theme', saved[1]);
+      else root.removeAttribute('data-theme');
+    }
+  })();
 </script>
 <link rel="stylesheet" href="assets/css/style.css" onerror="window.__openFresh()">
+<link rel="stylesheet" href="assets/css/themes.css" onerror="window.__openFresh()">
 </head>
 <body>
 

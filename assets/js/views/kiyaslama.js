@@ -15,7 +15,8 @@ const BENCH_STYLES = {
   USDTRY: { color: 'var(--c4)' },
   TUFE: { color: 'var(--c6)' },
   PARAPIYASASI: { color: 'var(--c5)' },
-  SP500TL: { color: 'var(--c1)' },
+  // Siyah temalarda --c1 portföy çizgisiyle aynı tondadır; S&P 500 orada açık gridir.
+  SP500TL: { color: 'var(--sp500, var(--c1))' },
   MEVDUAT: { color: 'var(--c7)' },
   TLREF: { color: 'var(--c8)' },
 };

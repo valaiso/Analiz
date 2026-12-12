@@ -5,7 +5,7 @@ import { loadCore, loadHistories, refreshData, DB, cleanupLocalMarketAssets, ens
 import { analyze } from './portfolio.js';
 import {
   transactions,
-  settings, setSetting, subscribe, getState, adoptCloudState, getMidasAccountSnapshot,
+  setSetting, subscribe, getState, adoptCloudState, getMidasAccountSnapshot,
   saveMidasLiveQuotes, ensureMidasPositionsSynced, ensureMidasTxSynced, cleanupStoredData, allTransactions, trackingStart, fillValueGaps,
 } from './store.js';
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
@@ -14,6 +14,7 @@ import { lastDataChecks } from './verify.js';
 import { syncPushSubscription, initPushButton } from './push.js';
 import { needsIntradayQuote } from './asset-groups.js';
 import { supabase } from './supabase-client.js';
+import { applyTheme, blueMode } from './theme.js';
 import { renderPanel } from './views/panel.js';
 import { renderDagilim } from './views/dagilim.js';
 import { renderKiyaslama } from './views/kiyaslama.js';
@@ -526,19 +527,13 @@ async function refresh() {
 
 /* --------------------------------------------------------------------- tema */
 
-function applyTheme() {
-  const mode = settings().theme || 'auto';
-  const root = document.documentElement;
-  if (mode === 'auto') root.removeAttribute('data-theme');
-  else root.setAttribute('data-theme', mode);
-}
-
-function cycleTheme() {
+/** Üst çubuktaki ◐: Mavi temanın gece/gündüz ayarı (siyah temalarda düğme gizlidir). */
+function cycleBlueMode() {
   const order = ['auto', 'light', 'dark'];
-  const next = order[(order.indexOf(settings().theme || 'auto') + 1) % order.length];
+  const next = order[(order.indexOf(blueMode()) + 1) % order.length];
   setSetting('theme', next);
   applyTheme();
-  toast({ auto: 'Tema: sistem ayarı', light: 'Tema: açık', dark: 'Tema: koyu' }[next]);
+  toast({ auto: 'Görünüm: sistem ayarı', light: 'Görünüm: açık', dark: 'Görünüm: koyu' }[next]);
 }
 
 /* ------------------------------------------------------------------ yönlendirme */
@@ -576,6 +571,7 @@ function todayInIstanbul() {
 async function render({ preserveScroll = false, runChecks = false } = {}) {
   if (rendering || !cloudReady) return;
   rendering = true;
+  applyTheme(); // başka cihazda seçilen tema eşitlemeyle gelmiş olabilir
   updateQuoteTimestamp();
   const previousScrollY = window.scrollY;
   const view = VIEWS[currentView] || VIEWS.panel;
@@ -583,7 +579,6 @@ async function render({ preserveScroll = false, runChecks = false } = {}) {
     const ctx = {
       navigate,
       refresh: () => { render(); },
-      applyTheme,
       showFund: (code) => showFundDetail(code, ctx),
       prefill: prefillCode,
       accountEmail: sessionUser?.email || '',
@@ -650,7 +645,7 @@ async function boot() {
   if (sidebar) sidebar.hidden = true;
   if (footer) footer.hidden = true;
 
-  $('#themeBtn').addEventListener('click', cycleTheme);
+  $('#themeBtn').addEventListener('click', cycleBlueMode);
   initPushButton($('#pushBtn'), toast);
   $('#refreshBtn').addEventListener('click', refresh);
   for (const tab of document.querySelectorAll('.tab')) {
