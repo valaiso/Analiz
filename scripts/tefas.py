@@ -57,6 +57,11 @@ class TefasError(RuntimeError):
     """TEFAS API'sinden donen hata."""
 
 
+# TEFAS'a ulasilamadiginda (bakim, kesinti, hiz siniri) istemciden cikabilen hatalar.
+# URLError, HTTPError, TimeoutError ve ConnectionError zaten OSError'dur.
+UNAVAILABLE = (TefasError, OSError, http.client.HTTPException, json.JSONDecodeError)
+
+
 def _post(url: str, body: dict, timeout: int = 90) -> dict:
     req = urllib.request.Request(
         url, data=json.dumps(body).encode("utf-8"), headers=_HEADERS
@@ -65,7 +70,12 @@ def _post(url: str, body: dict, timeout: int = 90) -> dict:
         raw = resp.read()
         if resp.headers.get("Content-Encoding") == "gzip":
             raw = gzip.decompress(raw)
-        return json.loads(raw.decode("utf-8"))
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            # Bakim sirasinda HTTP 200 ile UTF-16 bir "planli calisma" sayfasi doner.
+            raise TefasError("TEFAS veri yerine baska bir sayfa dondu (bakim olabilir)") from exc
+        return json.loads(text)
 
 
 def _chunks(start: dt.date, end: dt.date, max_days: int):

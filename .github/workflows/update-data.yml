@@ -86,6 +86,8 @@ jobs:
         with:
           python-version: '3.12'
       - id: karar
+        # Kod değişikliği (push) bu karara bakmadan derlenir; TEFAS kapalıysa yayını bu adım durdurmasın.
+        continue-on-error: ${{ github.event_name == 'push' }}
         env:
           SITE_URL: ${{ format('https://{0}.github.io/{1}', github.repository_owner, github.event.repository.name) }}
           PYTHONIOENCODING: utf-8
@@ -167,10 +169,13 @@ jobs:
           # İsteğe bağlı: TÜFE (enflasyon) kıyası için ücretsiz EVDS anahtarı.
           EVDS_API_KEY: ${{ secrets.EVDS_API_KEY }}
           PYTHONIOENCODING: utf-8
+        # push: TEFAS bakımdaysa kod değişikliği kayıtlı son fiyatlarla yayınlanır. Fiyat turlarında bu
+        # seçenek yoktur: TEFAS'a ulaşılamazsa tur başarısız olur, eski fiyat yeni gibi yayınlanmaz.
         run: |
           python scripts/update.py \
             --years "${TEFAS_YEARS}" \
             --delay 3.0 \
+            ${{ github.event_name == 'push' && '--stored-ok' || '' }} \
             ${{ github.event.inputs.full == 'true' && '--full' || '' }}
 
       - name: Üretilen JSON dosyalarını doğrula

@@ -24,7 +24,7 @@ import benchmarks
 import buckets
 from categorize import categorize
 from fund_lists import lite_funds
-from tefas import Tefas, KIND_LABELS
+from tefas import Tefas, KIND_LABELS, UNAVAILABLE
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -212,6 +212,39 @@ def prune(conn: sqlite3.Connection, cutoff: dt.date) -> int:
     cur = conn.execute("DELETE FROM prices WHERE date < ?", (cutoff.isoformat(),))
     conn.commit()
     return cur.rowcount
+
+
+def refresh_store(conn: sqlite3.Connection, client: Tefas, kinds: list[str], today: dt.date, cutoff: dt.date,
+                  full: bool = False, stored_ok: bool = False) -> bool:
+    """Fiyat deposunu TEFAS'tan günceller.
+
+    stored_ok: TEFAS'a ulaşılamazsa (bakım, kesinti) depo çalışma başındaki haline döndürülür ve False döner;
+    site kayıtlı son fiyatlarla üretilir. Yalnızca kod değişikliği yayınlanırken kullanılır. Depo boşsa ya da
+    stored_ok verilmediyse hata yükselir ve yayın durur.
+    """
+    last = conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
+    start = cutoff if full or not last else max(dt.date.fromisoformat(last) - dt.timedelta(days=OVERLAP_DAYS), cutoff)
+    backup = None
+    if stored_ok and last:
+        backup = sqlite3.connect(":memory:")
+        conn.backup(backup)
+    try:
+        fetch_prices(conn, client, kinds, start, today)
+        fetch_allocation(conn, client, kinds, today)
+        sync_categories(conn, client, today, force=full)
+        prune(conn, cutoff)
+    except UNAVAILABLE as exc:
+        if backup is None:
+            raise
+        # Fon türlerinin bir kısmı yazılmış olabilir; yarım gün yayınlanmasın.
+        conn.rollback()
+        backup.backup(conn)
+        print(f"::warning::TEFAS'a ulaşılamadı ({exc}); site kayıtlı son fiyatlarla ({last}) üretiliyor.", flush=True)
+        return False
+    finally:
+        if backup is not None:
+            backup.close()
+    return True
 
 
 def _pct(new: float | None, old: float | None) -> float | None:
@@ -597,6 +630,8 @@ def main() -> int:
     parser.add_argument("--days", type=int, default=None)
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--skip-fetch", action="store_true")
+    parser.add_argument("--stored-ok", action="store_true",
+                        help="TEFAS'a ulaşılamazsa siteyi kayıtlı son fiyatlarla üret (kod değişikliği yayını)")
     args = parser.parse_args()
 
     started = time.time()
@@ -607,14 +642,7 @@ def main() -> int:
     conn = open_db(Path(args.db))
 
     if not args.skip_fetch:
-        client = Tefas(delay=args.delay)
-        stored = None if args.full else conn.execute("SELECT MAX(date) FROM prices").fetchone()[0]
-        start = max(dt.date.fromisoformat(stored) - dt.timedelta(days=OVERLAP_DAYS), cutoff) if stored else cutoff
-        
-        fetch_prices(conn, client, kinds, start, today)
-        fetch_allocation(conn, client, kinds, today)
-        sync_categories(conn, client, today, force=args.full)
-        prune(conn, cutoff)
+        refresh_store(conn, Tefas(delay=args.delay), kinds, today, cutoff, full=args.full, stored_ok=args.stored_ok)
 
     info = build_site(conn, Path(args.out), args.years)
     conn.commit()
