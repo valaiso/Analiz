@@ -355,7 +355,7 @@ export function renderKiyaslama(ctx) {
         'TÜFE yatırım aracı değil, alım gücü ölçütüdür. Aylık endeks yayın gününde güncellenir; değerler dönem başında 100’e eşitlenerek portföyün nominal zaman ağırlıklı getirisiyle karşılaştırılır.'),
     h('div', { style: 'margin-top:8px' },
       'BIST 100 ve S&P 500 temettüler dahil getiri endeksleridir: portföyünün getirisi de temettü dahil ölçüldüğü için adil kıyastır. '
-      + 'Mevduat, 3 aya kadar vadeli TL mevduatın haftalık ortalama faiziyle (TCMB) stopaj düşülerek; TLREF, Borsa İstanbul’un '
+      + 'Mevduat, 3 aya kadar vadeli TL mevduatın haftalık ortalama faiziyle (TCMB), stopaj düşülüp faiz 3 ayda bir anaparaya eklenerek; TLREF, Borsa İstanbul’un '
       + 'gecelik referans faiziyle (brüt) her gün işletilerek hesaplanır.')));
 
   return root;

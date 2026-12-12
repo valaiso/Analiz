@@ -33,12 +33,17 @@ DEPOSIT_SERIES = "TP.TRY.MT02"
 # 6 aya kadar vadeli TL mevduatta stopaj (Cumhurbaşkanı kararları): 1 Şubat 2025'ten %15, 9 Temmuz 2025'ten %17,5.
 # Seri 1 Şubat 2025'ten başlar; öncesinin oranları burada tutulmuyor.
 DEPOSIT_TAX = (("2025-02-01", 0.15), ("2025-07-09", 0.175))
+# 3 aylık mevduatın faizi vade sonunda anaparaya eklenir; her gece eklenmiş gibi işletmek yıllık getiriyi
+# 2-3 puan yüksek gösterir.
+DEPOSIT_TERM_DAYS = 91
 # Vergi beyanı özeti için (kıyas çizgisi değil, sitede gizli seriler):
 # Yİ-ÜFE genel endeksi (2003=100): yurt dışı hisse/ETF satışında maliyet endekslemesi (GVK 81).
 YIUFE_SERIES = "TP.TUFE1YI.T1"
 # TCMB döviz alış kuru (USD): yurt dışı menkul kıymetin alış ve satış bedeli bu kurla TL'ye çevrilir.
 TCMB_USD_SERIES = "TP.DK.USD.A.YTL"
 EVDS3_URL = "https://evds3.tcmb.gov.tr/igmevdsms-dis/series={series}&startDate={start}&endDate={end}&type=json"
+# EVDS 3 yıllık günlük istekte yalnızca son ~1000 günü verdi, eskiler uyarısız eksikti; uzun aralık parça parça istenir.
+EVDS_MAX_DAYS = 900
 # TÜİK Ocak 2026 verisiyle TÜFE'yi 2025=100 bazına taşıdı ve TP.FG.J0 arşive alındı (son ay
 # Ocak 2026). TCMB 2003=100 genel endeksi TP.GENENDEKS.T1 olarak sürdürüyor: geçmişi TP.FG.J0 ile
 # birebir aynı, zincirleme gerekmez. O alınamazsa eski seri 2025=100 serisiyle zincirlenir.
@@ -137,11 +142,14 @@ def tlref_rates(start: dt.date, end: dt.date) -> dict[str, float]:
     return out
 
 
-def accrual_index(rates: dict[str, float], start: dt.date, end: dt.date, tax=lambda day: 0.0) -> dict[str, float]:
+def accrual_index(rates: dict[str, float], start: dt.date, end: dt.date, tax=lambda day: 0.0,
+                  term_days: int = 1) -> dict[str, float]:
     """Faiz oranlarından (yıllık %, basit) birikim endeksi; ilk oranın günü 100.
 
     Her takvim gecesi o gün bilinen son oranla 1/365 gün işler (hafta sonu ve tatilde son iş gününün oranı).
     tax(gün): o günün faizinden kesilen stopaj oranı (0,175 = %17,5).
+    term_days: faizin kaç günde bir anaparaya eklendiği (gecelik faizde 1). Vade içindeki günlere eşit dağıtılır,
+    böylece seri vadenin hangi gün başladığına bağlı olmaz.
     """
     known = sorted(day for day in rates if day <= end.isoformat())
     out: dict[str, float] = {}
@@ -156,7 +164,7 @@ def accrual_index(rates: dict[str, float], start: dt.date, end: dt.date, tax=lam
             cursor += 1
         if rate is not None:
             out[iso] = level
-            level *= 1 + rate / 100 * (1 - tax(iso)) / 365
+            level *= (1 + rate / 100 * (1 - tax(iso)) * term_days / 365) ** (1 / term_days)
         day += dt.timedelta(days=1)
     return out
 
@@ -322,15 +330,22 @@ def evds_daily(series: str, start: dt.date, end: dt.date, label: str) -> dict[st
     if not key:
         print(f"  {label} atlandi: EVDS_API_KEY tanimli degil", flush=True)
         return {}
-    url = EVDS3_URL.format(series=series, start=start.strftime("%d-%m-%Y"), end=end.strftime("%d-%m-%Y"))
-    try:
-        data = _get_json(url, headers={"key": key})
-    except Exception as exc:  # noqa: BLE001  (hata metni anahtarı içermez)
-        print(f"  {label} cekilemedi: {type(exc).__name__}", flush=True)
-        return {}
+    items: list = []
+    since = start
+    while since <= end:
+        until = min(end, since + dt.timedelta(days=EVDS_MAX_DAYS - 1))
+        url = EVDS3_URL.format(series=series, start=since.strftime("%d-%m-%Y"), end=until.strftime("%d-%m-%Y"))
+        try:
+            data = _get_json(url, headers={"key": key})
+        except Exception as exc:  # noqa: BLE001  (hata metni anahtarı içermez)
+            # Bir parça eksikse seri hiç kullanılmaz: aradaki boşluk eski oranla doldurulmuş gibi görünürdü.
+            print(f"  {label} cekilemedi: {type(exc).__name__}", flush=True)
+            return {}
+        items.extend((data.get("items") or []) if isinstance(data, dict) else [])
+        since = until + dt.timedelta(days=1)
     column = series.lower().replace(".", "_")
     out: dict[str, float] = {}
-    for item in data.get("items", []) if isinstance(data, dict) else []:
+    for item in items:
         if not isinstance(item, dict):
             continue
         normalized = {str(k).strip().lower().replace(".", "_"): v for k, v in item.items()}
@@ -549,11 +564,12 @@ def collect(start: dt.date, end: dt.date, days: list[str], money_market: list[tu
     if tlref:
         add("TLREF", "TLREF (brüt)", "endeks", accrual_index(tlref, start, end))
 
-    # Mevduat: 3 aya kadar vadeli TL mevduat faizi, stopaj düşülerek her gece işletilir.
+    # Mevduat: 3 aya kadar vadeli TL mevduat faizi; stopaj düşülür, faiz 3 ayda bir anaparaya eklenir.
     deposit_start = max(start, dt.date.fromisoformat(DEPOSIT_TAX[0][0]))
     deposits = deposit_rates(deposit_start - dt.timedelta(days=14), end)
     if deposits:
-        add("MEVDUAT", "Mevduat (3 ay, stopaj sonrası)", "endeks", accrual_index(deposits, deposit_start, end, deposit_tax))
+        add("MEVDUAT", "Mevduat (3 ay, stopaj sonrası)", "endeks",
+            accrual_index(deposits, deposit_start, end, deposit_tax, DEPOSIT_TERM_DAYS))
 
     if money_market:
         add("PARAPIYASASI", "PPF Ortalaması", "endeks", money_market_index(days, money_market))

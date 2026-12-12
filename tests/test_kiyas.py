@@ -25,6 +25,12 @@ class BirikimEndeksi(unittest.TestCase):
         self.assertAlmostEqual(idx["2025-07-09"], 100 * (1 + 0.001 * 0.85))
         self.assertAlmostEqual(idx["2025-07-10"], 100 * (1 + 0.001 * 0.85) * (1 + 0.001 * 0.825))
 
+    def test_vadeli_mevduatta_faiz_vade_sonunda_anaparaya_eklenir(self):
+        # %36,5 basit faiz, 91 gün: vade sonunda %9,1; ikinci vadede faiz faizin üstüne işler.
+        idx = benchmarks.accrual_index({"2026-01-01": 36.5}, dt.date(2026, 1, 1), dt.date(2026, 7, 2), term_days=91)
+        self.assertAlmostEqual(idx["2026-04-02"], 100 * 1.091)
+        self.assertAlmostEqual(idx["2026-07-02"], 100 * 1.091 ** 2)
+
     def test_oran_bilinmeden_once_seri_baslamaz(self):
         idx = benchmarks.accrual_index({"2026-01-05": 40.0}, dt.date(2026, 1, 1), dt.date(2026, 1, 6))
         self.assertEqual(sorted(idx), ["2026-01-05", "2026-01-06"])
@@ -61,6 +67,34 @@ class Mevduat(unittest.TestCase):
                 mock.patch.object(benchmarks, "_get_json") as get:
             self.assertEqual(benchmarks.deposit_rates(dt.date(2026, 11, 1), dt.date(2026, 11, 30)), {})
             get.assert_not_called()
+
+
+class UzunAralik(unittest.TestCase):
+    START, END = dt.date(2023, 11, 22), dt.date(2026, 12, 11)
+
+    def test_bin_gunden_uzun_aralik_parca_parca_istenir(self):
+        # EVDS uzun istekte yalnızca son ~1000 günü veriyor; parçalar boşluksuz ve çakışmasız olmalı.
+        asked = []
+
+        def reply(url, headers=None):
+            since, until = (dt.datetime.strptime(url.split(name)[1][:10], "%d-%m-%Y").date()
+                            for name in ("startDate=", "endDate="))
+            asked.append((since, until))
+            return {"items": [{"Tarih": since.strftime("%d-%m-%Y"), "TP_DK_USD_A_YTL": str(len(asked))}]}
+
+        with mock.patch.dict(os.environ, {"EVDS_API_KEY": "test"}), \
+                mock.patch.object(benchmarks, "_get_json", side_effect=reply):
+            values = benchmarks.tcmb_usd_rates(self.START, self.END)
+        self.assertEqual((asked[0][0], asked[-1][1], len(asked)), (self.START, self.END, 2))
+        self.assertEqual(asked[1][0], asked[0][1] + dt.timedelta(days=1))
+        self.assertTrue(all((until - since).days < 1000 for since, until in asked))
+        self.assertEqual(sorted(values.values()), [1.0, 2.0])
+
+    def test_bir_parca_alinamazsa_seri_bos(self):
+        first = {"items": [{"Tarih": "22-11-2023", "TP_DK_USD_A_YTL": "28"}]}
+        with mock.patch.dict(os.environ, {"EVDS_API_KEY": "test"}), \
+                mock.patch.object(benchmarks, "_get_json", side_effect=[first, OSError()]):
+            self.assertEqual(benchmarks.tcmb_usd_rates(self.START, self.END), {})
 
 
 class VergiSerileri(unittest.TestCase):
