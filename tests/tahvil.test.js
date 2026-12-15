@@ -99,6 +99,52 @@ test('Web sayfasından kopyalanan dekont (bölünmez boşluklu) da okunur', () =
   assert.equal(r.maturity, '2031-12-29');
 });
 
+// Bankanın işlem ekranından kopyalanan alış: iki nokta yok, ad ile değer bitişik. Değerler örnektir.
+const EKRAN = `ISINTRT170929T12
+İşlem TipiAlış
+Kıymet TürüDevlet Tahvilleri
+İşlem Tutarı10.525,00 TL
+Vergi0,00 TL
+Komisyon0,00 TL
+Döviz CinsiTL
+İşlem Tarihi02/03/2030
+Hesap No12345678
+Vade / İtfa Tarihi29/09/2031
+Valör Tarihi02/03/2030
+Nominal10000
+Temiz Fiyat100,000000 TL
+Kirli Fiyat105,250000 TL
+Basit Faiz30,5000
+İşlem DurumuOnay`;
+
+test('İşlem ekranından kopyalanan alış (iki noktasız, bitişik) okunur; hesap no kayda girmez', () => {
+  const r = b.parseBondReceipt(EKRAN);
+  assert.equal(r.type, 'alis');
+  assert.equal(r.isin, 'TRT170929T12');
+  assert.equal(r.name, 'Devlet Tahvilleri');
+  assert.equal(r.currency, 'TRY');
+  assert.equal(r.nominal, 10000);
+  assert.equal(r.amount, 10525);
+  assert.equal(r.date, '2030-03-02');
+  assert.equal(r.maturity, '2031-09-29');
+  assert.equal(r.cleanPrice, 100);
+  assert.equal(r.dirtyPrice, 105.25);
+  assert.equal(r.yieldPct, 30.5);
+  const bond = b.bondFromReceipt(r, 'tahvil');
+  assert.ok(bond.couponRate > 0);
+  assert.ok(!JSON.stringify(bond).includes('12345678'));
+  // Ad ile değer arasında boşluk/sekme ya da değer alt satırda olsa da sonuç aynı.
+  const labels = ['ISIN', 'İşlem Tipi', 'Kıymet Türü', 'İşlem Tutarı', 'Vergi', 'Komisyon', 'Döviz Cinsi', 'İşlem Tarihi', 'Hesap No',
+    'Vade / İtfa Tarihi', 'Valör Tarihi', 'Nominal', 'Temiz Fiyat', 'Kirli Fiyat', 'Basit Faiz', 'İşlem Durumu'];
+  const rows = EKRAN.split('\n').map((line) => {
+    const label = labels.find((name) => line.startsWith(name));
+    return [label, line.slice(label.length)];
+  });
+  assert.deepEqual(b.parseBondReceipt(rows.map(([label, value]) => `${label}\t${value}`).join('\n')), r);
+  assert.deepEqual(b.parseBondReceipt(rows.map(([label, value]) => `${label} ${value}`).join('\n')), r);
+  assert.deepEqual(b.parseBondReceipt(rows.map(([label, value]) => `${label}\n${value}`).join('\n')), r);
+});
+
 test('Vade (anapara) dekontu kupon sanılmaz', () => {
   const itfa = `TİPİ                :DEVLET TAHVILI                         KUPON SIRASI/TOP.KUPON ADET    :4/4
 ISIN KODU           :TRT010199T11                           NOMİNAL                        :2.000

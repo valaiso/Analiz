@@ -59,7 +59,10 @@ const LABEL_RE = new RegExp(`(?:^|[\\s|])(${LABELS.map((l) => l.replace(/[.*+?^$
 // karakterler olabilir; hepsi normal boşluğa çevrilir.
 const cleanText = (text) => String(text || '').normalize('NFC').replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000\ufeff]/g, ' ');
 
-/** Dekont metnindeki "ALAN : değer" çiftleri (aynı satırda iki sütun olabilir). */
+/**
+ * Dekont metnindeki "ALAN : değer" çiftleri (aynı satırda iki sütun olabilir). Bu düzende hiçbir alan
+ * yoksa metin bankanın işlem ekranından kopyalanmış sayılır (screenFields).
+ */
 export function receiptFields(text) {
   const fields = {};
   for (const line of cleanText(text).split(/\r?\n/)) {
@@ -71,6 +74,42 @@ export function receiptFields(text) {
       if (value && !(hit[1] in fields)) fields[hit[1]] = value;
     });
   }
+  return Object.keys(fields).length ? fields : screenFields(text);
+}
+
+// Bankanın internet/mobil şubesindeki işlem ekranının adları → dekonttaki adlar. Hesap no yalnızca
+// değerle karışmasın diye tanınır; hiçbir yerde kullanılmaz ve saklanmaz.
+const SCREEN_LABELS = [
+  ['VADE / İTFA TARİHİ', 'İTFA TARİHİ'], ['VADE TARİHİ', 'İTFA TARİHİ'], ['VALÖR TARİHİ', 'VALÖR'],
+  ['BASİT FAİZ', 'FAİZ ORANI'], ['KIYMET TÜRÜ', 'TİPİ'], ['HESAP NO', 'HESAP NUMARASI'],
+  ['İŞLEM DURUMU', 'İŞLEM DURUMU'], ['ISIN', 'ISIN KODU'], ...LABELS.map((label) => [label, label]),
+].sort((a, b) => b[0].length - a[0].length)
+  .map(([label, key]) => [new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&').replace(/ /g, '\\s*')}`, 'u'), key]);
+
+/** Satır bir alan adıyla başlıyorsa { key, rest } (rest: adın ardından kalan değer). */
+function screenLabel(line) {
+  const upper = line.toLocaleUpperCase('tr');
+  if (upper.length !== line.length) return null;
+  for (const [re, key] of SCREEN_LABELS) {
+    const match = upper.match(re);
+    if (match) return { key, rest: line.slice(match[0].length).replace(/^[\s:|]+/, '').trim() };
+  }
+  return null;
+}
+
+/**
+ * İşlem ekranından kopyalanan metin: iki nokta yoktur; ad ile değer bitişik ("İşlem TipiAlış",
+ * "ISINTRT150328T24"), boşluk/sekmeyle ayrılmış ya da değer alt satırda olabilir.
+ */
+function screenFields(text) {
+  const fields = {};
+  const lines = cleanText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  lines.forEach((line, i) => {
+    const hit = screenLabel(line);
+    if (!hit) return;
+    const value = hit.rest || (i + 1 < lines.length && !screenLabel(lines[i + 1]) ? lines[i + 1] : '');
+    if (value && !(hit.key in fields)) fields[hit.key] = value;
+  });
   return fields;
 }
 
