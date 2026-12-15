@@ -99,7 +99,7 @@ function screenLabel(line) {
 
 /**
  * İşlem ekranından kopyalanan metin: iki nokta yoktur; ad ile değer bitişik ("İşlem TipiAlış",
- * "ISINTRT150328T24"), boşluk/sekmeyle ayrılmış ya da değer alt satırda olabilir.
+ * "ISINTRT170929T12"), boşluk/sekmeyle ayrılmış ya da değer alt satırda olabilir.
  */
 function screenFields(text) {
   const fields = {};
