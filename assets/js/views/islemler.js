@@ -64,6 +64,10 @@ function logMidasAccount(summary) {
   if (Number.isFinite(summary.tryCash)) logMidas(`Midas TL nakit bakiye: ${fmt(summary.tryCash)}.`);
   if (Number.isFinite(summary.tryBuyingPower)) logMidas(`Midas TL alım gücü: ${fmt(summary.tryBuyingPower)}.`);
   if (Number.isFinite(summary.trySettlement)) logMidas(`Midas TL takas bekleyen bakiye: ${fmt(summary.trySettlement)}.`);
+  if (Number.isFinite(summary.usdBalance)) {
+    const usd = new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'USD' }).format(summary.usdBalance);
+    logMidas(`Midas dolar bakiye: ${usd}. Site bunu her gün o günün kuruyla TL'ye çevirir; kur farkı kazanç sayılır.`);
+  }
 }
 
 function positionDiagnosticText(diagnostic) {

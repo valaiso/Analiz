@@ -256,7 +256,7 @@ export function classBarCard(classes, total, { plOf } = {}) {
   function render() {
     // Kapalıyken sınıf tek dilim; açılınca kategorilerine (sınıf renginin tonları) bölünür.
     const segments = parts.flatMap((c) => (expandable(c) && expandedClasses.has(c.key)
-      ? subsOf(c).map((sub, index) => ({ parent: c, label: sub.label, value: sub.value, shade: FUND_SHADES[index % FUND_SHADES.length] }))
+      ? subsOf(c).map((sub, index) => ({ parent: c, label: sub.label, value: sub.value, shade: sub.color || FUND_SHADES[index % FUND_SHADES.length] }))
       : [{ parent: c, label: CLASS_LABELS[c.key] || c.key, value: c.value }]));
     const bar = h('div', { class: 'class-bar' }, segments.map((seg) => {
       const share = seg.value / total * 100;
@@ -283,7 +283,7 @@ export function classBarCard(classes, total, { plOf } = {}) {
       h('span', { class: 'class-value' }, tl(c.value)),
       pl || h('span', {}));
       const subs = open ? subsOf(c).map((sub, index) => h('div', { class: 'class-row sub' },
-        h('i', { style: `background:${FUND_SHADES[index % FUND_SHADES.length]}` }),
+        h('i', { style: `background:${sub.color || FUND_SHADES[index % FUND_SHADES.length]}` }),
         h('span', { class: 'class-name' }, sub.label),
         h('b', {}, pct(sub.value / total * 100, 1)),
         h('span', { class: 'class-value' }, tl(sub.value)),

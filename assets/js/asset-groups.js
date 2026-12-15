@@ -165,7 +165,31 @@ export function midasBaseline() {
     units,
     unitTRY,
     costTRY,
+    // Midas'ın "ABD doları" bölümündeki bakiye (dolar). Midas toplamında tarama anının kuruyla TL'dir.
+    usdCash: usdBalanceOf(snapshot.summary),
   };
+}
+
+/** Midas özetindeki dolar bakiyesi (nakit + takas bekleyen, dolar); okunmadıysa 0. */
+export const usdBalanceOf = (summary) => (Number.isFinite(summary?.usdBalance) && summary.usdBalance > 0 ? summary.usdBalance : 0);
+
+/** Taramanın (yatırım hesabı) günündeki dolar kuru. Saklanmaz; her seferinde güncel kur verisinden bulunur. */
+function scanUsdFx(baseline) {
+  const day = dateInTimezone(String(baseline?.key || '').split('|')[0] || baseline?.at, 'Europe/Istanbul');
+  return day ? currencyFxToTRY('', 'USD', indexForDate(day)) : null;
+}
+
+/**
+ * İki tarama arasında dolar nakdin kur farkı (TL): önceki taramadaki dolar × kur değişimi. Bu fark
+ * kazançtır; para girişi sanılmamalı. Dolar tutarının kendisindeki değişim (TL'den dolar alma,
+ * dolarla ETF alma, dışarıdan dolar yatırma) bu hesaba girmez.
+ */
+export function usdCashFxGain(previous, current) {
+  const usd = Number(previous?.usdCash);
+  if (!(usd > 0)) return 0;
+  const before = scanUsdFx(previous);
+  const after = scanUsdFx(current);
+  return Number.isFinite(before) && Number.isFinite(after) ? usd * (after - before) : 0;
 }
 
 /**
@@ -241,6 +265,7 @@ export function unexplainedChange(previous, current, trades = []) {
       market += oldUnits * (after - before);
     }
   }
+  market += usdCashFxGain(previous, current);
   const amount = current.total - previous.total - market;
   const threshold = cashflowThreshold(previous);
   return { amount, market, threshold, significant: Math.abs(amount) >= threshold };
@@ -273,12 +298,13 @@ export function accountBook(rows, cash, ledger, baseRows) {
 /**
  * İki tarama arasında hesaba giren (+) / çıkan (−) para, fiyatlardan bağımsız muhasebeyle:
  * nakit değişimi + alımlara giden maliyet − satışlardan gelen kâr. Aradaki alımların kârı
- * (fiyat hareketi) para girişi sanılmaz. Defterlerden biri yoksa null.
+ * (fiyat hareketi) para girişi sanılmaz; dolar nakdin kur farkı (fxGain) da düşülür. Defterlerden
+ * biri yoksa null.
  */
-export function bookCashflow(previousBook, currentBook) {
+export function bookCashflow(previousBook, currentBook, fxGain = 0) {
   if (!previousBook || !currentBook) return null;
   return (currentBook.cash - previousBook.cash) + (currentBook.cost - previousBook.cost)
-    - (currentBook.realized - previousBook.realized);
+    - (currentBook.realized - previousBook.realized) - (Number(fxGain) || 0);
 }
 
 // ETF'in neyi takip ettiği ve kısaca ne anlama geldiği.
@@ -554,8 +580,26 @@ export function midasStockAccountValue(measuredStockRows) {
     : Number.isFinite(summary?.tryCash) && summary.tryCash > 0 ? summary.tryCash : 0;
   // Tarama gününün TEFAS fiyatları yayımlanınca nakit sabitlenir; o zamana kadar her seferinde hesaplanır.
   if (frozenCash === null && allExact && capturedComplete && summaryTotal !== null) setScanCash(scanKey, computedCash);
-  const cash = frozenCash ?? computedCash;
-  return { positions, cash, total: positions + cash, summaryTotal };
+  const cashAtScan = frozenCash ?? computedCash;
+  // Dolar nakit: Midas toplamında tarama anının kuruyla TL'dir (toplam − pozisyonlar farkının içinde).
+  // Tarama gününün kuruyla çıkarılır, bugünün kuruyla eklenir; aradaki kur farkı kazanç olarak görünür.
+  const usdCash = usdBalanceOf(summary);
+  const scanFx = usdCash ? currencyFxToTRY('', 'USD', scanIndex >= 0 ? scanIndex : latestIndex) : null;
+  const nowFx = usdCash ? currencyFxToTRY('', 'USD', latestIndex) : null;
+  const usdReady = usdCash > 0 && Number.isFinite(scanFx) && Number.isFinite(nowFx);
+  // Nakit, Midas toplamından bulunduysa doları içerir; yalnızca TL nakit bakiyesinden bulunduysa içermez.
+  const fromTotal = frozenCash !== null || (summaryTotal !== null && capturedComplete);
+  const cashTRY = usdReady && fromTotal ? Math.max(0, cashAtScan - usdCash * scanFx) : cashAtScan;
+  const cashUSDTRY = usdReady ? usdCash * nowFx : 0;
+  const cash = usdReady ? cashTRY + cashUSDTRY : cashAtScan;
+  return {
+    positions, cash, total: positions + cash, summaryTotal,
+    // Taramadaki nakit (dolar tarama gününün kuruyla): hesap defteri bununla tutulur.
+    scanCash: usdReady ? cashTRY + usdCash * scanFx : cashAtScan,
+    cashTRY, cashUSD: usdReady ? usdCash : 0, cashUSDTRY,
+    // Son taramadan bu yana dolar nakdin kur farkı (TL).
+    usdFxGainSinceScan: usdReady ? usdCash * (nowFx - scanFx) : 0,
+  };
 }
 
 /** Compute the daily mark-to-market using market prices and same-day fills. */

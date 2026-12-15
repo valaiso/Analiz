@@ -1,6 +1,6 @@
 /* Dağılım: Midas canlı pozisyonları veya manuel işlem kayıtlarından türetilir. */
 
-import { h, tl, tlSigned, pct, pctSigned, colorAt, isNum } from '../util.js';
+import { h, tl, tlSigned, pct, pctSigned, colorAt, isNum, money } from '../util.js';
 import { donutWithLegend, barChart, stackedAreaChart } from '../charts.js';
 import { weightHistory, attribution } from '../insights.js';
 import { transactions, getMidasAccountSnapshot, monthlySnapshots } from '../store.js';
@@ -140,7 +140,13 @@ export function renderDagilim(ctx) {
     }));
     const classTotal = Number.isFinite(midasTotal) && midasTotal > 0
       ? midasTotal : sortedGroups.reduce((sum, g) => sum + g.value, 0);
-    const classes = [...sortedGroups, ...(cashValue > 0.01 ? [{ key: 'Nakit', label: 'Nakit / takas', value: cashValue, rows: [] }] : [])];
+    // Dolar nakit (bugünün kuruyla) nakdin içinde ayrı gösterilir; satıra dokununca TL / dolar diye açılır.
+    const usdCashValue = stockAccount.cashUSDTRY > 0 ? Math.min(stockAccount.cashUSDTRY, cashValue) : 0;
+    const cashSubs = usdCashValue > 0.01 && cashValue - usdCashValue > 0.01 ? [
+      { label: 'Türk lirası', value: cashValue - usdCashValue, color: 'var(--nakit)' },
+      { label: `Dolar ($${money(stockAccount.cashUSD, 2)})`, value: usdCashValue, color: 'color-mix(in srgb, var(--nakit) 55%, var(--surface))' },
+    ] : null;
+    const classes = [...sortedGroups, ...(cashValue > 0.01 ? [{ key: 'Nakit', label: 'Nakit / takas', value: cashValue, rows: [], subs: cashSubs }] : [])];
     if (liveValuesReconcile) {
       root.append(toneCard({ tone: 'blue', icon: '⊟', title: 'Varlık Sınıfları',
         sub: 'Portföyün sınıflara göre payı · günlük ve toplam K/Z' },

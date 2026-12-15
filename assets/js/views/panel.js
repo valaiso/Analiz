@@ -19,7 +19,7 @@ import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, ista
 import {
   currentMidasPositions, currentMidasCryptoPositions, addSiteMarketMetrics, applyDailyMarketTransactions,
   groupAssetRows, assetType, midasStockAccountValue, assetLabel, fundStopajRate, midasBaseline,
-  unexplainedChange, cashflowThreshold, weeklyMarketGain, accountBook, bookCashflow,
+  unexplainedChange, cashflowThreshold, weeklyMarketGain, accountBook, bookCashflow, usdCashFxGain,
 } from '../asset-groups.js';
 import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
@@ -360,22 +360,27 @@ export function renderPanel(ctx) {
   // Yeni Midas taraması geldiyse önceki taramayla karşılaştır: fiyat
   // hareketiyle açıklanamayan fark para yatırma/çekme olabilir; kullanıcıya sor.
   const scannedBaseline = midasBaseline();
+  const previousBaseline = midasBaselineState();
+  // Dolar nakdin takip başlangıcından beri birikmiş kur farkı (veri kontrolünde kartların toplamına eklenir).
+  const usdFxGainBefore = previousBaseline?.usdFxGainStart === trackingStart() ? Number(previousBaseline?.usdFxGain) || 0 : 0;
   // Defter (nakit + maliyet + gerçekleşen kâr) taramayla birlikte saklanır; sonraki taramada
   // para girişi fiyatlardan değil bununla bulunur. Kriptoda varlık varsa defter kullanılmaz.
   const currentBaseline = scannedBaseline ? {
     ...scannedBaseline,
     book: trackingStart() && !cryptoHasHoldings ? accountBook(
-      snapshotPositions.filter((row) => !row.midasCryptoSnapshot), stockAccount.cash,
+      snapshotPositions.filter((row) => !row.midasCryptoSnapshot), stockAccount.scanCash ?? stockAccount.cash,
       sinceStartLedger(), trackingBaseline()?.rows) : null,
+    usdFxGain: previousBaseline && previousBaseline.key !== scannedBaseline.key
+      ? usdFxGainBefore + usdCashFxGain(previousBaseline, scannedBaseline) : usdFxGainBefore,
+    usdFxGainStart: trackingStart() || null,
   } : null;
-  const previousBaseline = midasBaselineState();
   // İki tarama arasında fiyat hareketiyle (aradaki alım-satımların kârı/zararı dahil) açıklanamayan değişim.
   const detectCashflow = (before, after) => {
     // Kripto hesabı ilk kez okunduysa eklenen değer para girişi değildir.
     const cryptoNewlyCaptured = !before?.key?.split('|')[1] && after.key.split('|')[1];
     const priceChange = before && !cryptoNewlyCaptured
       ? unexplainedChange(before, after, scanTradesBetween(before.key, after.key)) : null;
-    const booked = priceChange ? bookCashflow(before.book, after.book) : null;
+    const booked = priceChange ? bookCashflow(before.book, after.book, usdCashFxGain(before, after)) : null;
     const rawChange = priceChange && Number.isFinite(booked) ? { ...priceChange, amount: booked, method: 'defter' } : priceChange;
     if (!rawChange) return null;
     // Bu aralıkta girilmiş temettüler para girişi değildir; elle girilen nakit zaten
@@ -523,7 +528,7 @@ export function renderPanel(ctx) {
 
   const totalValueText = hasMidasTotal ? tl(midasPortfolioTotal) : hasMidasImportState ? '—' : tl(totals.value);
   const totalValueSub = hasMidasTotal
-    ? `Hisse/Fon/ETF ${tl(stockMidasTotal)}${stockAccount.cash > 0.5 && stockPositionsCaptured ? ` (${tl(stockAccount.cash)} nakit/takas dahil)` : ''} + Kripto ${tl(cryptoTotal)}${midasTotalPartial ? ' · kısmi toplam' : ''}${frozenValue > 0.5 ? ` · ${tl(frozenValue)} tasfiyede (${frozenRows.map((row) => row.code).join(', ')}), hesaplamalara katılmaz` : ''}`
+    ? `Hisse/Fon/ETF ${tl(stockMidasTotal)}${stockAccount.cash > 0.5 && stockPositionsCaptured ? ` (${tl(stockAccount.cash)} nakit/takas dahil${stockAccount.cashUSD > 0 ? `; bunun ${tl(stockAccount.cashUSDTRY)} kadarı $${money(stockAccount.cashUSD, 2)} dolar, bugünün kuruyla` : ''})` : ''} + Kripto ${tl(cryptoTotal)}${midasTotalPartial ? ' · kısmi toplam' : ''}${frozenValue > 0.5 ? ` · ${tl(frozenValue)} tasfiyede (${frozenRows.map((row) => row.code).join(', ')}), hesaplamalara katılmaz` : ''}`
     : hasMidasImportState
       ? 'Midas’ın açık pozisyonları doğrulanana kadar hesaplanmıyor'
       : `${totals.fundCount} varlık · ${fmtDate(totals.lastDate)}`;
@@ -706,6 +711,8 @@ export function renderPanel(ctx) {
       dailyAmount, history: valueHistory(), flows: cashflows(), start: trackingStart(), baseline: trackingBaseline(),
       // Tahvilin kazancı kartlarda yok; karşılaştırmadan önce çıkarılır.
       totalGain: isNum(totalGain.total) ? totalGain.total - bondsProfit : null, openingRows,
+      usdFxGain: (midasBaselineState()?.usdFxGainStart === trackingStart() ? Number(midasBaselineState()?.usdFxGain) || 0 : 0)
+        + (stockPositionsCaptured ? stockAccount.usdFxGainSinceScan || 0 : 0),
       realizedSinceStart: !trackingStart() ? 0
         : (ledgerRealized || cashflowCalendar(txs, trackingStart(), startRows).realizedSales
           .filter((sale) => sale.date >= trackingStart())).reduce((sum, sale) => sum + sale.amount, 0),

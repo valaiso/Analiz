@@ -49,7 +49,7 @@ export const lastDataChecks = () => lastResult;
 export function runDataChecks(input) {
   const {
     snapshot, rows = [], stockAccount, cryptoTotal = 0, total, recordTotal = total, dailyAmount,
-    history = {}, flows = [], start, baseline, pending, oversold = [], totalGain = null, realizedSinceStart = 0,
+    history = {}, flows = [], start, baseline, pending, oversold = [], totalGain = null, realizedSinceStart = 0, usdFxGain = 0,
     dividendsSinceStart = 0, openingRows = null,
   } = input;
   const checks = [];
@@ -152,9 +152,10 @@ export function runDataChecks(input) {
   // 5b) Özet bandındaki toplam kazanç = kartlardaki "Toplam" kazançlar + satışlardan gerçekleşen + temettü
   if (isNum(totalGain) && start) {
     const cards = live.reduce((s, row) => s + (!row.frozen && isNum(row.totalPLTRY) ? row.totalPLTRY : 0), 0);
-    const expected = cards + realizedSinceStart + dividendsSinceStart;
+    const fxGain = isNum(usdFxGain) ? usdFxGain : 0;
+    const expected = cards + realizedSinceStart + dividendsSinceStart + fxGain;
     const diff = totalGain - expected;
-    const parts = `kartlar ${tl(cards)}${realizedSinceStart ? ` + satışlar ${tl(realizedSinceStart)}` : ''}${dividendsSinceStart ? ` + temettü ${tl(dividendsSinceStart)}` : ''}`;
+    const parts = `kartlar ${tl(cards)}${realizedSinceStart ? ` + satışlar ${tl(realizedSinceStart)}` : ''}${dividendsSinceStart ? ` + temettü ${tl(dividendsSinceStart)}` : ''}${Math.abs(fxGain) >= 0.005 ? ` + dolar nakdin kur farkı ${tl(fxGain)}` : ''}`;
     add(Math.abs(diff) <= 5 ? 'ok' : Math.abs(diff) <= 50 ? 'warn' : 'error', 'Toplam kazanç kartlarla tutarlı',
       Math.abs(diff) <= 5
         ? `Toplam kazanç ${tl(totalGain)} = ${parts}.`
@@ -218,7 +219,9 @@ export function runDataChecks(input) {
     const share = stockAccount.cash / total;
     add(share > 0.1 ? 'warn' : 'ok', 'Nakit / takastaki para',
       `${tl(stockAccount.cash)} (portföyün %${(share * 100).toFixed(1)}): Midas toplamında olup pozisyon listesinde görünmeyen tutar `
-      + '(serbest nakit ya da takastaki para).' + (share > 0.1 ? ' Oran yüksek; Midas taramasını yenile.' : ''));
+      + '(serbest nakit ya da takastaki para).'
+      + (stockAccount.cashUSD > 0 ? ` Bunun ${tl(stockAccount.cashUSDTRY)} kadarı dolar nakit ($${stockAccount.cashUSD.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}), bugünün kuruyla.` : '')
+      + (share > 0.1 ? ' Oran yüksek; Midas taramasını yenile.' : ''));
   }
 
   lastResult = { at: new Date().toISOString(), checks };
