@@ -1105,17 +1105,31 @@ function readAccountSummary() {
       const headingIndex = lines.findIndex((line) => /^yatırım hesabı$/iu.test(line));
       const valueLine = lines.slice(Math.max(headingIndex, 0))
         .find((line) => /₺|TRY/i.test(line) && !/günlük|alım gücü|nakit bakiye|takas bekleyen/i.test(line));
-      const amountAfter = (pattern) => {
-        const index = lines.findIndex((entry) => pattern.test(entry));
-        if (index < 0) return null;
-        for (const line of lines.slice(index, index + 3)) {
-          if (/₺|\$|TRY|USD/i.test(line)) {
-            const amount = parseMoney(line.replace(/^.*?(?:alım gücü|nakit bakiye|takas bekleyen bakiye)/i, ''));
-            if (amount !== null) return amount;
-          }
+      // Kart iki bölümdür: "Türk lirası" ve "ABD doları"; ikisinde de Alım gücü, Nakit bakiye ve
+      // (varsa) Takas bekleyen bakiye satırları vardır. Satırın tutarı istenen para biriminde olmalı.
+      const isUsd = (line) => /\$|\bUSD\b/i.test(line);
+      const isTry = (line) => /₺|\bTRY\b/i.test(line) && !isUsd(line);
+      const amountAfter = (pattern, ofCurrency = isTry) => {
+        for (let index = 0; index < lines.length; index += 1) {
+          if (!pattern.test(lines[index])) continue;
+          const line = lines.slice(index, index + 3).find((entry) => /₺|\$|TRY|USD/i.test(entry));
+          if (!line || !ofCurrency(line)) continue;
+          const amount = parseMoney(line.replace(/^.*?(?:alım gücü|nakit bakiye|takas bekleyen bakiye)/i, ''));
+          if (amount !== null) return amount;
         }
         return null;
       };
+      // Dolar bölümünün başlığındaki tutar (nakit + takas bekleyen): Midas bunu kur ile TL'ye çevirip
+      // "Yatırım hesabı" toplamına katar. Başlık okunamazsa satırlardan bulunur.
+      const usdHeader = lines.findIndex((line) => /^(?:abd dolar|amerikan dolar|usd\b)/i.test(line));
+      const usdHeaderLine = usdHeader >= 0 ? lines.slice(usdHeader, usdHeader + 2)
+        .find((line) => isUsd(line) && !/alım gücü|nakit bakiye|takas bekleyen/i.test(line)) : null;
+      const usdCash = amountAfter(/nakit bakiye/i, isUsd);
+      const usdSettlement = amountAfter(/takas bekleyen bakiye/i, isUsd);
+      const usdBuyingPower = amountAfter(/alım gücü/i, isUsd);
+      const usdHeaderAmount = usdHeaderLine ? parseMoney(usdHeaderLine.replace(/^(?:abd dolar[ıi]?|amerikan dolar[ıi]?|usd)/i, '')) : null;
+      const usdBalance = usdHeaderAmount ?? (usdCash !== null || usdSettlement !== null
+        ? (usdCash || 0) + (usdSettlement || 0) : usdBuyingPower);
       const dailyLine = lines.find((line) => /günlük/i.test(line));
       const dailyMoney = String(dailyLine || '').match(/([−-])?\s*(?:₺|\$|€|TRY|USD)\s*([−-]?\s*[\d.,]+)/i);
       const dailyPctMatch = String(dailyLine || '').match(/([−-])?\s*%\s*([\d.,]+)|([−-])?\s*([\d.,]+)\s*%/);
@@ -1129,6 +1143,10 @@ function readAccountSummary() {
         tryBuyingPower: amountAfter(/alım gücü/i),
         tryCash: amountAfter(/nakit bakiye/i),
         trySettlement: amountAfter(/takas bekleyen bakiye/i),
+        usdBalance,
+        usdBuyingPower,
+        usdCash,
+        usdSettlement,
       };
     }
   }
