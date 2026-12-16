@@ -9,7 +9,7 @@ import { fifoLots, fifoStopaj, lotsMatchUnits } from '../tax.js';
 import { isTurkishMarketClosed } from '../holidays.js';
 import {
   transactions, daysSinceBackup, getMidasAccountSnapshot, valueHistory,
-  recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, cashflows,
+  recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, setPushTotals, cashflows,
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
   confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
@@ -25,7 +25,7 @@ import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
 import { goalSection } from './goal.js';
 import { valueChartSection, cashflowMonthsCard, realizedCard, oversoldNotice, todayInIstanbul } from './panel-sections.js';
-import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondValueTRY, bondYield, bondCashflows, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
+import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondBookSchedule, bondValueTRY, bondYield, bondCashflows, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
 
 /**
  * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
@@ -333,6 +333,15 @@ export function renderPanel(ctx) {
     .map((row) => [row.code, [row.units, row.price]]));
   if (hasMidasTotal && midasSnapshotComplete) {
     recordPortfolioValue(todayInIstanbul(), calcTotal, valueBasis);
+    // Günlük bildirim paneldeki toplamı gösterebilsin: nakit (TL + dolar adedi) ve tahvil değer planı.
+    setPushTotals({
+      ...(stockPositionsCaptured && stockAccount.scanKey ? {
+        scanKey: stockAccount.scanKey,
+        cashTRY: Math.round(stockAccount.cashTRY * 100) / 100,
+        cashUSD: Math.round((stockAccount.cashUSD || 0) * 100) / 100,
+      } : {}),
+      bonds: bondBookSchedule(),
+    });
     const settled = settleRecordedValues(todayInIstanbul(), (code, date) => {
       const index = DB.indexOf.get(date);
       return index === undefined ? null : exactPriceAtIndex(cachedHistory(code), index);

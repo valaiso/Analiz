@@ -120,8 +120,50 @@ def save_daily_value(user_id: str, day: str, value: float) -> bool:
         return False
 
 
-def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str], dict, float]:
-    """(şimdiki değer, önceki değer, fiyatı bulunamayan kodlar, grup kırılımı, tasfiyedeki değer) — ₺.
+def cash_now(state: dict, cloud: dict, usd_now: float) -> float:
+    """Paneldeki nakit: TL nakit + dolar nakit (bugünün kuruyla).
+
+    Site her açılışta pushTotals'a son taramanın TL nakdini ve dolar adedini yazar. Hesaptaki
+    pozisyonlar o taramadan değilse (başka cihazda yeni tarama, site henüz açılmadı) eski yöntem:
+    tarama anındaki nakit (midasScanCash, dolar tarama günü kuruyla).
+    """
+    extra = state.get("pushTotals") or {}
+    scan_key = str(extra.get("scanKey") or "")
+    if scan_key and scan_key.split("|")[0] == str(cloud.get("stockCapturedAt") or ""):
+        return float(extra.get("cashTRY") or 0) + float(extra.get("cashUSD") or 0) * usd_now
+    return float((state.get("midasScanCash") or {}).get("cash") or 0)
+
+
+def bond_book_value(item: dict, day: str) -> float | None:
+    """Sitedeki bondValueNative ile aynı: iki ödeme arasında sabit değer (tahvilin para biriminde)."""
+    if day < str(item.get("buy") or "9999"):
+        return None
+    if day >= str(item.get("end") or ""):
+        return 0.0
+    first = item.get("firstCoupon")
+    return float(item.get("afterFirst") if first and day >= first else item.get("paid") or 0)
+
+
+def bonds_now(state: dict, day: str, rates: dict) -> tuple[float, list[str]]:
+    """Bankadaki tahvillerin bugünkü TL değeri (pushTotals.bonds); kuru bulunamayan para birimleri ayrıca döner."""
+    total, missing = 0.0, []
+    for item in (state.get("pushTotals") or {}).get("bonds") or []:
+        value = bond_book_value(item, day)
+        if not value:
+            continue
+        currency = str(item.get("currency") or "TRY")
+        rate = rates.get(currency)
+        if callable(rate):
+            rate = rates[currency] = rate()
+        if not rate:
+            missing.append(f"{currency}/TRY")
+            continue
+        total += value * rate
+    return total, sorted(set(missing))
+
+
+def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str], dict, float, float]:
+    """(şimdiki değer, önceki değer, fiyatı bulunamayan kodlar, grup kırılımı, tasfiyedeki değer, USD/TRY) — ₺.
 
     Tasfiyedeki fonlar (THF, TP2) değere ve günlük değişime katılmaz; değerleri ayrıca döner.
     """
@@ -180,7 +222,7 @@ def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str],
             missing.append(code)
             continue
         add(units, quote[0], quote[1], "USD", "Kripto")
-    return now_total, prev_total, missing, groups, frozen_total
+    return now_total, prev_total, missing, groups, frozen_total, usd_now
 
 
 def main() -> int:
@@ -219,7 +261,7 @@ def main() -> int:
             print(f"{user_id[:8]}: {user_subs} cihaz aboneliği var ama hesapta Midas pozisyonu yok; "
                   "siteyi Midas verisinin olduğu bilgisayarda bir kez açın")
             continue
-        now_total, prev_total, missing, groups, frozen_total = portfolio_change(cloud, funds)
+        now_total, prev_total, missing, groups, frozen_total, usd_now = portfolio_change(cloud, funds)
         if prev_total <= 0:
             continue
         # Günün değeri sunucuda da kaydedilir (site açılmasa bile grafikte gün eksik kalmasın).
@@ -234,10 +276,17 @@ def main() -> int:
         pct = change / prev_total * 100
         up = change >= 0
         sign = "+" if up else "−"
+        # Toplam paneldeki gibi: pozisyonlar (tasfiyedekiler hariç) + nakit (TL + dolar) + bankadaki tahviller.
+        user_state = state_by_user.get(user_id) or {}
+        today_tr = dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date().isoformat()
+        bonds_total, fx_missing = bonds_now(user_state, today_tr, {
+            "TRY": 1.0, "USD": usd_now, "EUR": lambda: (yahoo_quote("EURTRY=X") or (None,))[0]})
+        total = now_total + cash_now(user_state, cloud, usd_now) + bonds_total
+        not_found = missing + fx_missing
         payload = {
             "title": f"{'🟢' if up else '🔴'} Portföy bugün {sign}%{fmt_tr(pct)} {'arttı' if up else 'düştü'}",
-            "body": f"{sign}₺{fmt_tr(change, 0)} · toplam ₺{fmt_tr(now_total + frozen_total, 0)}"
-                    + (f" · fiyatı alınamayan: {', '.join(missing)}" if missing else ""),
+            "body": f"{sign}₺{fmt_tr(change, 0)} · toplam ₺{fmt_tr(total, 0)}"
+                    + (f" · fiyatı alınamayan: {', '.join(not_found)}" if not_found else ""),
             "tag": f"gunluk-{dt.date.today().isoformat()}",
             "url": "/Analiz/#panel",
         }

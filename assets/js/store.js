@@ -656,6 +656,16 @@ export function alignTrackingStartValue(value) {
   return true;
 }
 
+/**
+ * Günlük bildirimin (scripts/daily_push.py) paneldeki toplamı bulabilmesi için: TL nakit, dolar nakit
+ * (adet) ve tahvillerin değer planı. Yalnızca değişince kaydedilir (hesaba eşitlenir).
+ */
+export function setPushTotals(totals) {
+  if (!totals || JSON.stringify(state.pushTotals || null) === JSON.stringify(totals)) return;
+  state.pushTotals = totals;
+  persist();
+}
+
 // Midas toplamı − pozisyonlar = nakit. Tarama başına bir kez hesaplanıp sabitlenir; her açılışta
 // güncel kurla yeniden hesaplanınca birkaç TL oynuyor ve kazanç rakamlarını kaydırıyordu.
 export const scanCash = (key) => (key && state.midasScanCash?.key === key ? state.midasScanCash.cash : null);

@@ -329,6 +329,29 @@ export function bondValueNative(bond, date) {
   return Math.max(0, bond.paid - purchaseAccrued(bond));
 }
 
+/**
+ * bondValueNative'in sunucuda (günlük bildirim, scripts/daily_push.py) aynen hesaplanabilmesi için
+ * her tahvilin değer planı: alıştan ilk kupona kadar `paid`, ilk kupon gününden sonra `afterFirst`,
+ * `end` gününden itibaren 0 (kendi para biriminde).
+ */
+export function bondBookSchedule(list = null) {
+  return (list || bonds()).filter((bond) => ISO.test(bond?.buyDate || '') && ISO.test(bond?.maturity || '') && bond.paid > 0)
+    .map((bond) => {
+      const firstCoupon = bondCashflows(bond).find((flow) => flow.kind === 'kupon' && flow.date > bond.buyDate)?.date || null;
+      return {
+        currency: bond.currency || 'TRY', buy: bond.buyDate, end: bondEndDate(bond), firstCoupon,
+        paid: round(bond.paid, 4), afterFirst: round(Math.max(0, bond.paid - purchaseAccrued(bond)), 4),
+      };
+    });
+}
+
+/** Değer planından o günkü değer (kendi para biriminde); bondValueNative ile aynı sonuç. */
+export function bookValueFromSchedule(item, date) {
+  if (!item || date < item.buy) return null;
+  if (date >= item.end) return 0;
+  return item.firstCoupon && date >= item.firstCoupon ? item.afterFirst : item.paid;
+}
+
 /** O günün kuru (TL karşılığı); kur o gün yoksa önceki günlere bakılır. */
 export function bondFx(currency, date) {
   if (currency === 'TRY') return 1;

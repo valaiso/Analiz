@@ -260,3 +260,32 @@ test('Piyasa değeri kaydı: portföy değerini değiştirmez; piyasa tahmini o 
   // Aynı gün yeniden kaydedilirse eskisi yenilenir.
   assert.equal(b.withMark(marked, { date: '2030-06-01', value: 1 }).length, 1);
 });
+
+test('Bildirim için değer planı: plandan hesaplanan değer her gün bondValueNative ile aynı', () => {
+  const base = { ...b.bondFromReceipt(b.parseBondReceipt(ALIS), 'tahvil'), id: 't', coupons: [] };
+  const bonds = [
+    base,
+    // Kupon dekontu 3 gün geç gelmiş.
+    { ...base, id: 'k', coupons: [{ date: '2030-07-05', amount: 290 }] },
+    // Vadeden önce satılmış.
+    { ...base, id: 's', sale: { date: '2030-10-01', amount: 2150 } },
+    // Kuponsuz (iskontolu) bono.
+    { id: 'z', kind: 'tahvil', isin: 'TRB000000001', currency: 'TRY', nominal: 1000, paid: 900, buyDate: '2030-03-02', maturity: '2030-12-30', couponRate: 0, coupons: [] },
+    // Eurobond (dolar cinsinden değer).
+    { id: 'u', kind: 'eurobond', isin: 'US0000000001', currency: 'USD', nominal: 1000, paid: 990, buyDate: '2030-02-01', maturity: '2032-08-15', couponRate: 2.5, coupons: [] },
+  ];
+  const plan = b.bondBookSchedule(bonds);
+  assert.equal(plan.length, bonds.length);
+  assert.equal(plan[1].firstCoupon, '2030-07-05');
+  assert.equal(plan[2].end, '2030-10-01');
+  assert.equal(plan[3].firstCoupon, null);
+  assert.equal(plan[4].currency, 'USD');
+  for (let day = '2030-01-15'; day <= '2032-09-01'; day = new Date(Date.parse(`${day}T12:00:00Z`) + 86400000).toISOString().slice(0, 10)) {
+    bonds.forEach((bond, i) => {
+      const expected = b.bondValueNative(bond, day);
+      const actual = b.bookValueFromSchedule(plan[i], day);
+      if (expected === null) assert.equal(actual, null, `${bond.id} ${day}`);
+      else near(actual, expected, 1e-3);
+    });
+  }
+});

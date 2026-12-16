@@ -603,6 +603,7 @@ export function midasStockAccountValue(measuredStockRows) {
     positions, cash, total: positions + cash, summaryTotal,
     // Taramadaki nakit (dolar tarama gününün kuruyla): hesap defteri bununla tutulur.
     scanCash: usdReady ? cashTRY + usdCash * scanFx : cashAtScan,
+    scanKey,
     cashTRY, cashUSD: usdReady ? usdCash : 0, cashUSDTRY,
     // Son taramadan bu yana dolar nakdin kur farkı (TL).
     usdFxGainSinceScan: usdReady ? usdCash * (nowFx - scanFx) : 0,
