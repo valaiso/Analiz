@@ -48,7 +48,7 @@ export const lastDataChecks = () => lastResult;
  */
 export function runDataChecks(input) {
   const {
-    snapshot, rows = [], stockAccount, cryptoTotal = 0, total, recordTotal = total, dailyAmount,
+    snapshot, rows = [], stockAccount, cryptoTotal = 0, total, recordTotal = total, dailyAmount, dailyExtra = 0,
     history = {}, flows = [], start, baseline, pending, oversold = [], totalGain = null, realizedSinceStart = 0, usdFxGain = 0,
     dividendsSinceStart = 0, openingRows = null,
   } = input;
@@ -128,13 +128,15 @@ export function runDataChecks(input) {
         : `USD/TRY ${fxNow.toFixed(4)}${jump !== null ? ` (önceki güne göre %${(jump * 100).toFixed(2)} değişim)` : ''}`);
   }
 
-  // 5) Günlük kazanç = varlıkların günlük değişim toplamı
+  // 5) Günlük kazanç = varlıkların günlük değişim toplamı (+ dolar nakdin kur farkı)
   if (isNum(dailyAmount)) {
-    const sum = live.reduce((s, row) => s + (isNum(row.dailyPLTRY) ? row.dailyPLTRY : 0), 0);
+    const extra = Number(dailyExtra) || 0;
+    const sum = live.reduce((s, row) => s + (isNum(row.dailyPLTRY) ? row.dailyPLTRY : 0), 0) + extra;
     const diff = dailyAmount - sum;
+    const scope = extra ? 'varlıkların günlük değişimi + dolar nakdin kur farkı' : 'varlıkların günlük değişim toplamı';
     add(Math.abs(diff) < 1 ? 'ok' : 'warn', 'Günlük kazanç tutarlı',
-      Math.abs(diff) < 1 ? `Günlük ${tl(dailyAmount)} = varlıkların günlük değişim toplamı.`
-        : `Gösterilen ${tl(dailyAmount)}, varlıkların toplamı ${tl(sum)} (${tl(diff)} fark).`);
+      Math.abs(diff) < 1 ? `Günlük ${tl(dailyAmount)} = ${scope}.`
+        : `Gösterilen ${tl(dailyAmount)}, ${scope} ${tl(sum)} (${tl(diff)} fark).`);
   }
 
   // 5a) Bugün adedi artan varlıklar: yeni adetlerin günlük kazancı alış fiyatından mı?

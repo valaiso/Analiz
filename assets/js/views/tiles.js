@@ -48,7 +48,7 @@ export function tile({ code, kind, currency, top, name, share, frozen, figs, foo
 }
 
 /** Midas pozisyonu için kutucuk: Değer · Günlük · Toplam K/Z (telefonda Günlük ⇄ Toplam). */
-export function positionTile(r, { type, valuesOk = true, accent } = {}) {
+export function positionTile(r, { type, valuesOk = true, accent, share = null } = {}) {
   const fund = type === 'Fon';
   const parts = fund ? fundParts(r.code) : null;
   const label = assetLabel(r.code) || '';
@@ -58,7 +58,10 @@ export function positionTile(r, { type, valuesOk = true, accent } = {}) {
     code: r.code, kind: r.kind, currency: r.currency, frozen: r.frozen, accent,
     top: fund ? parts.issuer || 'Fon' : `${TOP_LABELS[type] || 'Varlık'}${r.currency === 'USD' ? ' · USD' : ''}`,
     name: fund ? parts.name || label : label.replace(/\s*·.*$/, '') || DB.byCode.get(r.code)?.name || '',
-    share: r.localRecord ? null : r.allocationPct,
+    // Pay tüm portföye göre (tahvil, kripto, nakit dahil): grup kartlarındaki "portföyün %…" ile aynı taban.
+    // Midas'ın kendi Dağılım sütunu yalnızca kendi grubu içindeki paydır; o yalnızca taban verilmezse kullanılır.
+    share: r.localRecord || r.frozen ? null
+      : typeof share === 'function' ? (valuesOk && isNum(r.marketValueTRY) ? share(r.marketValueTRY) : null) : r.allocationPct,
     figs: [
       { label: 'Değer', className: 'fig-value', value: valuesOk && isNum(r.marketValueTRY) ? tl(r.marketValueTRY) : '—' },
       { label: 'Günlük', className: 'col-daily', tone: r.frozen ? null : r.dailyPLNative, value: daily,
@@ -124,9 +127,9 @@ function typeDistribution(types, total) {
 }
 
 /** Bir varlık grubunun kutucukları; fonlarda üstte tür dağılım çubuğu. */
-export function groupTiles(group, { share = () => null, valuesOk = true } = {}) {
+export function groupTiles(group, { share = null, valuesOk = true } = {}) {
   const grid = (rows) => h('div', { class: 'fund-tiles pos-tiles' },
-    rows.map((row) => positionTile(row, { type: group.label, valuesOk })));
+    rows.map((row) => positionTile(row, { type: group.label, valuesOk, share })));
   if (group.label !== 'Fon') return [grid(group.rows)];
   // Fonlar tek ızgarada; aynı türdekiler yan yana, tür rengi kutucuğun üst çizgisinde.
   const types = groupFundsByType(group.rows).map((fundGroup, index) => ({ ...fundGroup, color: TYPE_COLORS[index % TYPE_COLORS.length] }));
@@ -134,6 +137,6 @@ export function groupTiles(group, { share = () => null, valuesOk = true } = {}) 
   return [
     typeDistribution(types, total),
     h('div', { class: 'fund-tiles pos-tiles' }, types.flatMap((t) =>
-      t.rows.map((row) => positionTile(row, { type: 'Fon', valuesOk, accent: t.color })))),
+      t.rows.map((row) => positionTile(row, { type: 'Fon', valuesOk, accent: t.color, share })))),
   ];
 }

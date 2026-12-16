@@ -161,6 +161,14 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
     })),
   ];
 
+  // Nakit: kayıtta dolar kısmı varsa Türk lirası ve dolar diye ayrı satırlar.
+  const addCashGroups = (map, snap) => {
+    const total = Number(snap?.cash) || 0;
+    if (!(total > 0.5)) return;
+    const usd = Math.min(Number(snap?.cashUSD) || 0, total);
+    if (usd > 0.5 && total - usd > 0.5) { map.set('Nakit · Türk lirası', total - usd); map.set('Nakit · Dolar', usd); }
+    else map.set(usd > 0.5 ? 'Nakit · Dolar' : 'Nakit', total);
+  };
   // Pozisyonlar: ay sonu fotoğrafı ve önceki ay sonu fotoğrafı.
   const end = snapshots[month] || null;
   const start = snapshots[previousMonth(month)] || null;
@@ -168,6 +176,19 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
   const endTotal = end?.total || periods.month?.endValue || 0;
   const positions = (end?.rows || []).map((row) => {
     const before = startByCode.get(row.code);
+    // Tahvil: değeri iki ödeme arasında sabit, ilk kupon günü alış maliyetine iner; ayın katkısı
+    // değer farkı değil kâr farkıdır (kupon bankaya geçtiği ay kâr yazılır). Ay içinde alış olduysa hesaplanmaz.
+    if (row.group === 'Tahvil') {
+      const sameHolding = before && before.units === row.units;
+      const contribution = sameHolding && Number.isFinite(row.totalPLTRY) && Number.isFinite(before.totalPLTRY)
+        ? row.totalPLTRY - before.totalPLTRY : null;
+      return {
+        ...row,
+        weight: endTotal > 0 ? row.value / endTotal * 100 : null,
+        startWeight: start?.total > 0 && before ? before.value / start.total * 100 : null,
+        monthPct: contribution !== null && before.value > 0 ? contribution / before.value * 100 : null, contribution,
+      };
+    }
     const monthPct = !row.frozen && before?.unitTRY > 0 && row.unitTRY > 0 ? (row.unitTRY / before.unitTRY - 1) * 100 : null;
     // Katkı: ay başında tutulan adetin fiyat değişimi (ay içi alım/satımlar hariç, yaklaşık).
     const heldUnits = before ? Math.min(before.units || 0, row.units || 0) : 0;
@@ -187,13 +208,13 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
     const key = row.group === 'Fon' ? `Fon · ${String(row.label || 'Diğer').split(' · ')[0]}` : row.group;
     groups.set(key, (groups.get(key) || 0) + row.value);
   }
-  if (cash > 0.5) groups.set('Nakit', cash);
+  addCashGroups(groups, end);
   const startGroups = new Map();
   for (const row of start?.rows || []) {
     const key = row.group === 'Fon' ? `Fon · ${String(row.label || 'Diğer').split(' · ')[0]}` : row.group;
     startGroups.set(key, (startGroups.get(key) || 0) + row.value);
   }
-  if (start?.cash > 0.5) startGroups.set('Nakit', start.cash);
+  addCashGroups(startGroups, start);
   const allocation = [...groups.entries()].sort((a, b) => b[1] - a[1]).map(([label, value]) => ({
     label, value,
     weight: endTotal > 0 ? value / endTotal * 100 : null,

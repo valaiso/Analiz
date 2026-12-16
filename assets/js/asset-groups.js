@@ -8,7 +8,7 @@ import { getMidasAccountSnapshot, scanCash, setScanCash } from './store.js';
 import { FROZEN_FUND_CODES, marketDateInTimezone, dateInTimezone, currencyFxToTRY } from './market-metrics.js';
 export { FROZEN_FUND_CODES, needsIntradayQuote, addSiteMarketMetrics, regularSessionOpenNow } from './market-metrics.js';
 
-const GROUP_ORDER = ['ETF', 'Fon', 'Hisse', 'Kripto', 'Diğer'];
+const GROUP_ORDER = ['ETF', 'Fon', 'Hisse', 'Kripto', 'Tahvil', 'Diğer'];
 // Temerrüde düşen fonlar (THF, TP2): günlük değişim 0, kâr/zarar gösterilmez.
 const NO_DAILY_CHANGE_CODES = FROZEN_FUND_CODES;
 
@@ -48,6 +48,8 @@ function previousMarketUnitTRY(code, date, currencyHint = '') {
 export function assetType(code, suppliedKind = '', suppliedCategory = '') {
   const kind = String(suppliedKind || DB.byCode.get(code)?.kind || '').toUpperCase();
   const category = String(suppliedCategory || DB.byCode.get(code)?.cat || DB.byCode.get(code)?.category || '').toLocaleLowerCase('tr');
+  // Bankadan alınan tahvil/eurobond (bonds.js → bondPositionRows).
+  if (kind === 'BOND') return 'Tahvil';
   if (['US_ETF', 'BIST_ETF', 'BYF'].includes(kind) || /\betf\b|borsa yatırım fonu/.test(category)) return 'ETF';
   if (kind === 'CRYPTO') return 'Kripto';
   if (['YAT', 'EMK', 'GYF', 'GSYF'].includes(kind) || /fon|emeklilik/.test(category)) return 'Fon';
@@ -592,6 +594,11 @@ export function midasStockAccountValue(measuredStockRows) {
   const cashTRY = usdReady && fromTotal ? Math.max(0, cashAtScan - usdCash * scanFx) : cashAtScan;
   const cashUSDTRY = usdReady ? usdCash * nowFx : 0;
   const cash = usdReady ? cashTRY + cashUSDTRY : cashAtScan;
+  // Günlük kazanç için önceki işlem gününün kuru. Tarama bugünse dün elde dolar olup olmadığı
+  // bilinmez: o gün kur farkı sayılmaz (önceki kur = bugünün kuru).
+  const prevIndex = Math.max(latestIndex - 1, scanIndex >= 0 ? scanIndex : latestIndex);
+  const prevFx = usdReady ? currencyFxToTRY('', 'USD', prevIndex) : null;
+  const usdDailyReady = usdReady && Number.isFinite(prevFx);
   return {
     positions, cash, total: positions + cash, summaryTotal,
     // Taramadaki nakit (dolar tarama gününün kuruyla): hesap defteri bununla tutulur.
@@ -599,6 +606,9 @@ export function midasStockAccountValue(measuredStockRows) {
     cashTRY, cashUSD: usdReady ? usdCash : 0, cashUSDTRY,
     // Son taramadan bu yana dolar nakdin kur farkı (TL).
     usdFxGainSinceScan: usdReady ? usdCash * (nowFx - scanFx) : 0,
+    // Dolar nakdin önceki işlem gününe göre kur farkı ve o günkü TL karşılığı (günlük kazanç için).
+    usdDailyFx: usdDailyReady ? usdCash * (nowFx - prevFx) : 0,
+    usdPrevTRY: usdDailyReady ? usdCash * prevFx : 0,
   };
 }
 

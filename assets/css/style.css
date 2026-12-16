@@ -848,11 +848,14 @@ html[data-theme="dark"] .sec-slate, html[data-theme="dark"] .sec-indigo, html[da
 /* Ay ay %100 yığılmış sütunlar — sınıf renkleri (doğrulanmış palet) */
 .cls-fon { --cls: #1f5fbf; } .cls-hisse { --cls: #ea580c; } .cls-etf { --cls: #0891b2; }
 .cls-kripto { --cls: #7c3aed; } .cls-nakit { --cls: #c58b12; } .cls-diger { --cls: #64748b; }
-html[data-theme="dark"] .cls-fon { --cls: #3b7ddd; } html[data-theme="dark"] .cls-kripto { --cls: #8b5cf6; } html[data-theme="dark"] .cls-nakit { --cls: #b07a0e; }
+/* Tahvil: diğer sınıfların hepsinden renk körlüğünde (ΔE ≥ 8) ve normal görüşte (ΔE ≥ 15) ayrışır. */
+.cls-tahvil { --cls: #9d174d; }
+html[data-theme="dark"] .cls-fon { --cls: #3b7ddd; } html[data-theme="dark"] .cls-kripto { --cls: #8b5cf6; } html[data-theme="dark"] .cls-nakit { --cls: #b07a0e; } html[data-theme="dark"] .cls-tahvil { --cls: #c80c58; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .cls-fon { --cls: #3b7ddd; }
   :root:not([data-theme="light"]) .cls-kripto { --cls: #8b5cf6; }
   :root:not([data-theme="light"]) .cls-nakit { --cls: #b07a0e; }
+  :root:not([data-theme="light"]) .cls-tahvil { --cls: #c80c58; }
 }
 .stack-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .8125rem; color: var(--text); }
 .stack-legend span { display: inline-flex; align-items: center; gap: 6px; }

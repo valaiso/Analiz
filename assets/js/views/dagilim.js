@@ -9,6 +9,7 @@ import { assetLogo } from '../logos.js';
 import { plBadge } from './tiles.js';
 import { treemapCard, monthlyAllocationCard, classBarCard } from './allocation-charts.js';
 import { sectionCard, emptyState, toneCard, SECTION_TONES } from './common.js';
+import { bondPositionRows, snapshotsWithBonds } from '../bonds.js';
 
 const cls2 = (v) => (!isNum(v) || v === 0 ? '' : v > 0 ? 'up' : 'down');
 
@@ -60,6 +61,10 @@ export function renderDagilim(ctx) {
   const liveValuesReconcile = !usingMidas || live.every((row) => isNum(row.marketValueTRY))
     && (!trustedSummaryTotal || liveValueTotal <= midasTotal * 1.1);
   const positions = usingMidas ? live : open;
+  // Bankadan alınan tahvil/eurobond: Midas'ta yok; değeri dekonttan her gün hesaplanır (panelle aynı).
+  const today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+  const bondRows = usingMidas ? bondPositionRows(today) : [];
+  const bondsTotal = bondRows.reduce((sum, row) => sum + row.marketValueTRY, 0);
 
   if (!positions.length) {
     return emptyState('Dağılım için açık pozisyon gerekiyor',
@@ -91,10 +96,14 @@ export function renderDagilim(ctx) {
     const valuesReconcile = liveValuesReconcile && !missingPositionValue.length
       && (!Number.isFinite(midasTotal) || securitiesValue <= midasTotal * 1.1);
     const cashValue = valuesReconcile && Number.isFinite(midasTotal) ? Math.max(0, midasTotal - securitiesValue) : 0;
+    // Dolar nakit (bugünün kuruyla TL) nakdin içinde ayrı dilim ve ayrı satırdır.
+    const usdCashValue = stockAccount.cashUSDTRY > 0 ? Math.min(stockAccount.cashUSDTRY, cashValue) : 0;
     if (cashValue > 0.01) {
-      byTypeMap.set('Nakit', (byTypeMap.get('Nakit') || 0) + cashValue);
+      if (usdCashValue > 0.01) byTypeMap.set('Nakit · Dolar', usdCashValue);
+      if (cashValue - usdCashValue > 0.01) byTypeMap.set(usdCashValue > 0.01 ? 'Nakit · Türk lirası' : 'Nakit', cashValue - usdCashValue);
       priced.push({ code: 'Nakit', pieValue: cashValue, kind: 'CASH' });
     }
+    for (const row of bondRows) byTypeMap.set(row.label, (byTypeMap.get(row.label) || 0) + row.marketValueTRY);
     const byType = [...byTypeMap.entries()].sort((a, b) => b[1] - a[1])
       .map(([label, value], index) => ({ label, value, color: colorAt(index) }));
     const bistRows = priced.filter((row) => assetType(row.code, row.kind, row.category) === 'Hisse'
@@ -102,7 +111,7 @@ export function renderDagilim(ctx) {
     const bistSlices = bistRows.filter((row) => row.pieValue > 0)
       .sort((a, b) => b.pieValue - a.pieValue)
       .map((row, index) => ({ label: row.code, value: row.pieValue, color: colorAt(index) }));
-    const pieTotal = Number.isFinite(midasTotal) ? midasTotal : priced.reduce((sum, row) => sum + (row.pieValue || 0), 0);
+    const pieTotal = (Number.isFinite(midasTotal) ? midasTotal : priced.reduce((sum, row) => sum + (row.pieValue || 0), 0)) + bondsTotal;
     // Tek BIST hissesi varken halka tek dilim olur, bir şey anlatmaz: sade bir satır gösterilir.
     const bistCard = bistSlices.length > 1
       ? toneCard({ ...SECTION_TONES.Hisse, title: 'BIST Hisseleri', sub: 'BIST hisselerinin kendi içindeki dağılımı' }, donutWithLegend(bistSlices, {
@@ -118,10 +127,11 @@ export function renderDagilim(ctx) {
               `portföydeki payı %${(bistSlices[0].value / pieTotal * 100).toFixed(1).replace('.', ',')}`) : null))
         : null;
     if (valuesReconcile) root.append(h('div', { class: bistSlices.length > 1 ? 'grid grid-2' : 'stack' },
-      toneCard({ tone: 'blue', icon: '◔', title: 'Portföy Dağılımı', sub: 'ETF · Fon türleri · BIST hissesi · yabancı hisse · Kripto · Nakit' }, donutWithLegend(byType, {
+      toneCard({ tone: 'blue', icon: '◔', title: 'Portföy Dağılımı', sub: 'ETF · Fon türleri · BIST hissesi · yabancı hisse · Tahvil · Kripto · Nakit' }, donutWithLegend(byType, {
         centerTop: tl(pieTotal, { compact: true }),
         centerBottom: cryptoSnapshotStale ? 'Kripto verisi eski'
-          : cryptoNotIncluded ? 'Kripto hariç' : hasFrozen ? 'Tasfiyedeki fonlar hariç' : 'Midas toplamı',
+          : cryptoNotIncluded ? 'Kripto hariç' : hasFrozen ? 'Tasfiyedeki fonlar hariç'
+            : bondsTotal > 0 ? 'Midas + tahvil' : 'Midas toplamı',
       })),
       bistCard));
     else root.append(h('div', { class: 'notice warn' },
@@ -138,15 +148,27 @@ export function renderDagilim(ctx) {
           .map((t) => ({ label: t.type, value: t.value, pl: plBadge(t.rows) }))
         : null,
     }));
-    const classTotal = Number.isFinite(midasTotal) && midasTotal > 0
-      ? midasTotal : sortedGroups.reduce((sum, g) => sum + g.value, 0);
-    // Dolar nakit (bugünün kuruyla) nakdin içinde ayrı gösterilir; satıra dokununca TL / dolar diye açılır.
-    const usdCashValue = stockAccount.cashUSDTRY > 0 ? Math.min(stockAccount.cashUSDTRY, cashValue) : 0;
+    const classTotal = (Number.isFinite(midasTotal) && midasTotal > 0
+      ? midasTotal : sortedGroups.reduce((sum, g) => sum + g.value, 0)) + bondsTotal;
+    // Alt dilimler sınıf renginin iki tonu: kendisi ve yüzeye karışmış açığı (her temada geçerli).
+    const toneOf = (index) => (index === 0 ? 'var(--cls)' : 'color-mix(in srgb, var(--cls) 55%, var(--surface))');
+    // Nakit satırına dokununca Türk lirası / dolar diye açılır.
     const cashSubs = usdCashValue > 0.01 && cashValue - usdCashValue > 0.01 ? [
-      { label: 'Türk lirası', value: cashValue - usdCashValue, color: 'var(--nakit)' },
-      { label: `Dolar ($${money(stockAccount.cashUSD, 2)})`, value: usdCashValue, color: 'color-mix(in srgb, var(--nakit) 55%, var(--surface))' },
+      { label: 'Türk lirası', value: cashValue - usdCashValue, color: toneOf(0) },
+      { label: `Dolar ($${money(stockAccount.cashUSD, 2)})`, value: usdCashValue, color: toneOf(1) },
     ] : null;
-    const classes = [...sortedGroups, ...(cashValue > 0.01 ? [{ key: 'Nakit', label: 'Nakit / takas', value: cashValue, rows: [], subs: cashSubs }] : [])];
+    // Tahvil: TL tahvil ve eurobond ikisi de varsa satır ikiye açılır.
+    const bondKinds = ['TL tahvil', 'Eurobond'].map((label) => ({
+      label, rows: bondRows.filter((row) => row.label === label),
+    })).filter((kind) => kind.rows.length);
+    const bondSubs = bondKinds.length > 1 ? bondKinds.map((kind, index) => ({
+      label: kind.label, value: kind.rows.reduce((sum, row) => sum + row.marketValueTRY, 0), color: toneOf(index), pl: plBadge(kind.rows),
+    })) : null;
+    const classes = [
+      ...sortedGroups,
+      ...(bondsTotal > 0.01 ? [{ key: 'Tahvil', label: 'Tahvil', value: bondsTotal, rows: bondRows, subs: bondSubs }] : []),
+      ...(cashValue > 0.01 ? [{ key: 'Nakit', label: 'Nakit / takas', value: cashValue, rows: [], subs: cashSubs }] : []),
+    ];
     if (liveValuesReconcile) {
       root.append(toneCard({ tone: 'blue', icon: '⊟', title: 'Varlık Sınıfları',
         sub: 'Portföyün sınıflara göre payı · günlük ve toplam K/Z' },
@@ -154,12 +176,13 @@ export function renderDagilim(ctx) {
     }
     if (valuesReconcile) {
       root.append(toneCard({ tone: 'indigo', icon: '⊞', title: 'Alan Haritası',
-        sub: 'Kutu büyüklüğü varlığın değeri, rengi kâr/zararı · üzerine gel ya da dokun' }, treemapCard(live)));
+        sub: 'Kutu büyüklüğü varlığın değeri, rengi kâr/zararı · üzerine gel ya da dokun' },
+      treemapCard([...live, ...bondRows], { portfolioTotal: classTotal })));
     }
     const currentMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit' })
       .format(new Date()).slice(0, 7);
     root.append(toneCard({ tone: 'teal', icon: '≣', title: 'Ay Ay Dağılım',
-      sub: 'Ay sonu kayıtlarından · varlık sınıflarının portföydeki payı' }, monthlyAllocationCard(monthlySnapshots(), currentMonth)));
+      sub: 'Ay sonu kayıtlarından · varlık sınıflarının portföydeki payı' }, monthlyAllocationCard(snapshotsWithBonds(monthlySnapshots()), currentMonth)));
   } else {
     const byFund = open.filter((row) => row.value > 0)
       .map((row, i) => ({ label: row.code, value: row.value, color: colorAt(i) }));

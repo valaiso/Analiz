@@ -9,8 +9,8 @@ import { assetType } from '../asset-groups.js';
 
 // Varlık sınıfı → sabit renk (sıra değil varlık belirler). Açık ve koyu tema
 // için ayrı adımlar, ikisi de renk körlüğü ve kontrast kontrolünden geçti.
-export const CLASS_ORDER = ['Fon', 'Hisse', 'ETF', 'Kripto', 'Nakit'];
-const CLASS_LABELS = { Fon: 'Fon', Hisse: 'Hisse', ETF: 'ETF', Kripto: 'Kripto', Nakit: 'Nakit / takas', Diğer: 'Diğer' };
+export const CLASS_ORDER = ['Fon', 'Hisse', 'ETF', 'Tahvil', 'Kripto', 'Nakit'];
+const CLASS_LABELS = { Fon: 'Fon', Hisse: 'Hisse', ETF: 'ETF', Tahvil: 'Tahvil', Kripto: 'Kripto', Nakit: 'Nakit / takas', Diğer: 'Diğer' };
 
 let tooltipEl = null;
 function tooltip() {
@@ -91,10 +91,12 @@ function plColor(value, limit) {
 /**
  * Alan haritası. rows: { code, kind, category, currency, marketValueTRY, dailyPct, totalPct, frozen }.
  * Varlıklar sınıflara (Fon/ETF/...) göre bloklanır; blok içinde değere göre dizilir.
+ * portfolioTotal: "portföyün %…" payları için portföy toplamı (nakit dahil); yoksa kutuların toplamı.
  */
-export function treemapCard(rows) {
+export function treemapCard(rows, { portfolioTotal = null } = {}) {
   const items = rows.filter((row) => isNum(row.marketValueTRY) && row.marketValueTRY > 0);
-  const total = items.reduce((sum, row) => sum + row.marketValueTRY, 0);
+  const boxesTotal = items.reduce((sum, row) => sum + row.marketValueTRY, 0);
+  const total = portfolioTotal > 0 ? portfolioTotal : boxesTotal;
   let mode = 'daily';
   const box = h('div', { class: 'treemap', role: 'img', 'aria-label': 'Varlıkların değere göre alan haritası' });
   const legend = h('div', { class: 'treemap-legend' });
@@ -194,7 +196,12 @@ export function monthlyAllocationCard(snapshots, currentMonth) {
     }
     if (snap.cash > 0.5) sums.set('Nakit', (sums.get('Nakit') || 0) + snap.cash);
     const total = [...sums.values()].reduce((a, b) => a + b, 0);
-    return { month, total, parts: [...CLASS_ORDER, 'Diğer'].filter((k) => sums.get(k) > 0).map((k) => ({ key: k, value: sums.get(k) })) };
+    // Nakdin dolar kısmı (TL karşılığı) kayıtta varsa üzerine gelince ayrıca yazılır.
+    const usdCash = snap.cash > 0.5 && snap.cashUSD > 0.5 ? Math.min(snap.cashUSD, snap.cash) : 0;
+    return {
+      month, total, usdCash,
+      parts: [...CLASS_ORDER, 'Diğer'].filter((k) => sums.get(k) > 0).map((k) => ({ key: k, value: sums.get(k) })),
+    };
   });
   const used = [...CLASS_ORDER, 'Diğer'].filter((key) => series.some((s) => s.parts.some((p) => p.key === key)));
 
@@ -207,7 +214,8 @@ export function monthlyAllocationCard(snapshots, currentMonth) {
         class: `stack-seg cls-${p.key === 'Diğer' ? 'diger' : p.key.toLowerCase()}`,
         style: `flex:${share}`,
       }, share >= 9 ? h('span', {}, pct(share, 0)) : null);
-      return hoverable(seg, () => [`${monthName(s.month)} · ${CLASS_LABELS[p.key]}`, `${pct(share, 1)} · ${tl(p.value)}`]);
+      return hoverable(seg, () => [`${monthName(s.month)} · ${CLASS_LABELS[p.key]}`, `${pct(share, 1)} · ${tl(p.value)}`,
+        ...(p.key === 'Nakit' && s.usdCash > 0 ? [`Türk lirası ${tl(p.value - s.usdCash)} · Dolar ${tl(s.usdCash)}`] : [])]);
     })),
     h('div', { class: 'stack-label' }, monthName(s.month), s.month === currentMonth ? h('small', {}, 'devam') : null))));
   const note = series.length < 3
@@ -283,7 +291,8 @@ export function classBarCard(classes, total, { plOf } = {}) {
       h('span', { class: 'class-value' }, tl(c.value)),
       pl || h('span', {}));
       const subs = open ? subsOf(c).map((sub, index) => h('div', { class: 'class-row sub' },
-        h('i', { style: `background:${sub.color || FUND_SHADES[index % FUND_SHADES.length]}` }),
+        // Sınıf sınıfı da verilir: alt dilim rengi sınıf rengine (var(--cls)) bağlı olabilir.
+        h('i', { class: clsName(c.key), style: `background:${sub.color || FUND_SHADES[index % FUND_SHADES.length]}` }),
         h('span', { class: 'class-name' }, sub.label),
         h('b', {}, pct(sub.value / total * 100, 1)),
         h('span', { class: 'class-value' }, tl(sub.value)),

@@ -1,7 +1,7 @@
 /* Renk temaları. Seçim Ayarlar → Tema'dan yapılır, js/theme.js uygular.
    Siyah temalarda <html data-theme="dark" data-palette="grafit|yesil|mor">; Mavi temada data-palette
    yoktur ve style.css'teki renkler (açık / koyu) aynen geçerlidir.
-   Sınıf (--fon…--diger) ve grafik (--c1…--c8) sıraları renk körlüğü, parlaklık ve kontrast
+   Sınıf (--fon…--diger, --tahvil) ve grafik (--c1…--c8) sıraları renk körlüğü, parlaklık ve kontrast
    denetiminden geçirilmiştir; tek tek değiştirilirse yan yana gelen renkler karışabilir. */
 
 /* Grafit — ana tema: düz siyah-gri zemin, mavi ve turuncu */
@@ -10,7 +10,7 @@ html[data-theme="dark"][data-palette="grafit"], .theme-preview[data-palette="gra
   --text: #f2f2f2; --text-dim: #a0a0a0; --accent: #4e81df; --accent-soft: #1b2438; --on-accent: #ffffff;
   --teal: #d2622e; --teal-soft: #2e1c13;
   --up: #4caf50; --up-soft: #17271a; --down: #e26a63; --down-soft: #2f1b1a; --warn: #d9a441; --warn-soft: #2a2214;
-  --fon: #4087de; --hisse: #d55c27; --etf: #0b936b; --kripto: #d65e9d; --nakit: #b18904; --diger: #6b6a66;
+  --fon: #4087de; --hisse: #d55c27; --etf: #0b936b; --kripto: #d65e9d; --nakit: #b18904; --diger: #6b6a66; --tahvil: #8641c7;
   --c1: #4c94ec; --c2: #e36935; --c3: #24ab7e; --c4: #ca8f12;
   --c5: #c85291; --c6: #3d9a45; --c7: #967ceb; --c8: #d3505d;
   --shade1: #2f62b8; --shade2: #4e81df; --shade3: #3a70cc; --shade4: #274f96; --shade5: #5b8be4; --shade6: #1f4280;
@@ -24,7 +24,7 @@ html[data-theme="dark"][data-palette="yesil"], .theme-preview[data-palette="yesi
   --text: #e8f3ee; --text-dim: #92a89e; --accent: #16a886; --accent-soft: #0c2a22; --on-accent: #04140f;
   --teal: #d9a441; --teal-soft: #2a2312;
   --up: #6fc24a; --up-soft: #18260f; --down: #ef6a6a; --down-soft: #2d1717; --warn: #dba23a; --warn-soft: #2a2210;
-  --fon: #049d7b; --hisse: #d55c27; --etf: #4087de; --kripto: #cc5594; --nakit: #b18904; --diger: #6a7a73;
+  --fon: #049d7b; --hisse: #d55c27; --etf: #4087de; --kripto: #cc5594; --nakit: #b18904; --diger: #6a7a73; --tahvil: #8641c7;
   --c1: #17a478; --c2: #468de5; --c3: #dc632e; --c4: #c14c8b;
   --c5: #ca8f12; --c6: #cc4a57; --c7: #9076e4; --c8: #36933f;
   --shade1: #057a60; --shade2: #049d7b; --shade3: #06896b; --shade4: #075f4b; --shade5: #0b9477; --shade6: #064a3b;
@@ -38,7 +38,7 @@ html[data-theme="dark"][data-palette="mor"], .theme-preview[data-palette="mor"] 
   --text: #eeeaf8; --text-dim: #a39abd; --accent: #8d6bef; --accent-soft: #241b42; --on-accent: #ffffff;
   --teal: #e0609f; --teal-soft: #331828;
   --up: #3fbf85; --up-soft: #10281e; --down: #f2686f; --down-soft: #32171d; --warn: #dfa544; --warn-soft: #2d2213;
-  --fon: #8a70dd; --hisse: #d55c27; --etf: #1394ba; --kripto: #d05386; --nakit: #b18904; --diger: #716a86;
+  --fon: #8a70dd; --hisse: #d55c27; --etf: #1394ba; --kripto: #d05386; --nakit: #b18904; --diger: #716a86; --tahvil: #195cc7;
   --c1: #9076e4; --c2: #dc632e; --c3: #11a19b; --c4: #cc4a57;
   --c5: #468de5; --c6: #ca8f12; --c7: #c14c8b; --c8: #36933f;
   --shade1: #6a4fc0; --shade2: #8a70dd; --shade3: #7a5fd0; --shade4: #553da3; --shade5: #9a82e4; --shade6: #443087;
@@ -67,6 +67,7 @@ html[data-theme="dark"][data-palette] .cls-etf { --cls: var(--etf); }
 html[data-theme="dark"][data-palette] .cls-kripto { --cls: var(--kripto); }
 html[data-theme="dark"][data-palette] .cls-nakit { --cls: var(--nakit); }
 html[data-theme="dark"][data-palette] .cls-diger { --cls: var(--diger); }
+html[data-theme="dark"][data-palette] .cls-tahvil { --cls: var(--tahvil); }
 html[data-palette] .logo-fon { --logo-bg: var(--shade1); }
 html[data-palette] .logo-hisse { --logo-bg: var(--hisse); }
 html[data-palette] .logo-etf { --logo-bg: var(--etf); }

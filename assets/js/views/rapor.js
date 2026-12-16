@@ -7,7 +7,7 @@ import { valueHistory, cashflows, dividends, monthlySnapshots, transactions, aft
 import { declarationYear, foreignSales, dividendSummary, couponSummary, limitsFor, US_DIVIDEND_TAX } from '../tax-report.js';
 import { buildMonthlyReport, reportMonths, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
 import { tonedSection } from './common.js';
-import { portfolioHistory, portfolioFlows } from '../bonds.js';
+import { portfolioHistory, portfolioFlows, snapshotsWithBonds } from '../bonds.js';
 
 const LINE_COLORS = {
   PORTFOY: '#1f5fbf', BIST100: 'var(--c2)', SP500TL: 'var(--c3)', GRAMALTIN: 'var(--c7)',
@@ -207,7 +207,8 @@ function renderReport(report, { preview }) {
 export function renderRapor() {
   const root = h('div', { class: 'stack' });
   const history = portfolioHistory();
-  const snapshots = monthlySnapshots();
+  // Tahvil eklenmeden önce yazılmış ay sonu kayıtlarına o günün tahvilleri eklenir.
+  const snapshots = snapshotsWithBonds(monthlySnapshots());
   const months = reportMonths(history, snapshots);
   const input = (month) => ({
     // Rapor yalnızca Midas verisiyle hazırlanır; elle girilen eski işlemler kullanılmaz.

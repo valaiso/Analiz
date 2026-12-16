@@ -25,7 +25,7 @@ import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
 import { goalSection } from './goal.js';
 import { valueChartSection, cashflowMonthsCard, realizedCard, oversoldNotice, todayInIstanbul } from './panel-sections.js';
-import { portfolioHistory, portfolioFlows, bondsValueToday, bondValueTRY, bondYield, bondCashflows, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
+import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondValueTRY, bondYield, bondCashflows, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
 
 /**
  * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
@@ -232,9 +232,15 @@ export function renderPanel(ctx) {
     : missingCryptoSnapshot ? 'kripto hariç' : '';
   // Hesaplanabilen pozisyonların toplamı her zaman gösterilir; eksik kalanlar
   // ipucunda listelenir. Kart hiçbir zaman tümüyle boş kalmamalı.
-  const siteDailyChange = dailyMarket.total;
+  // Pozisyonlara ek olarak dolar nakdin kur farkı (TL nakit değişmez). Tahvil günlük kazanca girmez:
+  // değeri piyasa fiyatı değil dekonttan hesaplanır, işleyen faizi kazanç ve getiriye zamanla girer.
+  const usdCashDaily = stockPositionsCaptured ? stockAccount.usdDailyFx || 0 : 0;
+  const usdCashDailyBase = stockPositionsCaptured ? stockAccount.usdPrevTRY || 0 : 0;
+  const dailyExtra = usdCashDaily;
+  const siteDailyChange = isNum(dailyMarket.total) ? dailyMarket.total + dailyExtra : dailyMarket.total;
   const siteDailyBase = dailyMarket.base - dailyPositions.filter((row) => row.frozen)
-    .reduce((sum, row) => sum + (isNum(row.marketValuePrevTRY) ? row.marketValuePrevTRY : 0), 0);
+    .reduce((sum, row) => sum + (isNum(row.marketValuePrevTRY) ? row.marketValuePrevTRY : 0), 0)
+    + usdCashDailyBase;
   const siteDailyPct = siteDailyBase > 0 && isNum(siteDailyChange)
     ? siteDailyChange / siteDailyBase * 100 : null;
   const lastSessionDates = [...new Set(dailyRows.map((row) => row.dailyFromLastSession)
@@ -333,12 +339,17 @@ export function renderPanel(ctx) {
     });
     if (settled.length) console.info('Geçmiş gün kayıtları kesin fiyatla düzeltildi', settled);
     // Aylık rapor için ayın son pozisyon fotoğrafı (ay boyunca güncellenir); tasfiyedekiler hariç.
+    // Bankadaki tahviller de pozisyon olarak girer: toplam paneldeki portföy toplamıyla aynı olur.
+    const bondRowsToday = bondPositionRows(todayInIstanbul());
+    const snapshotCash = stockPositionsCaptured ? stockAccount.cash : 0;
     recordMonthlySnapshot(todayInIstanbul(), {
-      total: calcTotal,
+      total: Math.round((calcTotal + bondRowsToday.reduce((sum, row) => sum + row.marketValueTRY, 0)) * 100) / 100,
       frozenValue: Math.round(frozenValue * 100) / 100,
       frozenCodes: frozenRows.map((row) => row.code),
-      cash: stockPositionsCaptured ? stockAccount.cash : 0,
-      rows: snapshotPositions.filter((row) => !row.frozen && isNum(row.marketValueTRY) && row.marketValueTRY > 0).map((row) => ({
+      cash: snapshotCash,
+      // Nakdin dolar kısmı (o günün kuruyla TL); Ay Ay Dağılım'da TL / dolar diye ayrılır.
+      cashUSD: snapshotCash > 0 && stockAccount.cashUSDTRY > 0 ? Math.round(Math.min(stockAccount.cashUSDTRY, snapshotCash) * 100) / 100 : 0,
+      rows: [...snapshotPositions.filter((row) => !row.frozen && isNum(row.marketValueTRY) && row.marketValueTRY > 0).map((row) => ({
         code: row.code,
         group: assetType(row.code, row.kind, row.category),
         label: assetLabel(row.code) || '',
@@ -351,7 +362,7 @@ export function renderPanel(ctx) {
         purchasePLTRY: isNum(row.purchasePLTRY) ? Math.round(row.purchasePLTRY * 100) / 100 : null,
         totalPct: isNum(row.totalPct) ? row.totalPct : null,
         frozen: Boolean(row.frozen),
-      })),
+      })), ...bondRowsToday.map(bondSnapshotRow)],
     }, [midasSnapshot?.stockCapturedAt, midasSnapshot?.cryptoCapturedAt].filter(Boolean).sort().at(-1) || null);
   }
 
@@ -549,7 +560,7 @@ export function renderPanel(ctx) {
   ].filter(Boolean).join(', ');
   const dailyHint = hasMidasTotal
     ? (isNum(siteDailyChange)
-      ? `Piyasa fiyatlarından hesaplandı${priceDateNote ? ` · ${priceDateNote}` : ''}${dailyLastSessionNote ? ` · ${dailyLastSessionNote}` : ''}${dailyCryptoScope ? ` · ${dailyCryptoScope}` : ''}${dailyIncompleteHint ? ` · kısmi: ${dailyIncompleteHint}` : ''}`
+      ? `Piyasa fiyatlarından hesaplandı${priceDateNote ? ` · ${priceDateNote}` : ''}${dailyLastSessionNote ? ` · ${dailyLastSessionNote}` : ''}${dailyCryptoScope ? ` · ${dailyCryptoScope}` : ''}${usdCashDaily ? ` · dolar nakdin kur farkı ${tlSigned(usdCashDaily)}` : ''}${dailyIncompleteHint ? ` · kısmi: ${dailyIncompleteHint}` : ''}`
       : `Günlük fiyat hareketi hesaplanamadı; eksik: ${dailyIncompleteHint || 'açık pozisyon fiyatı bulunamadı'}`)
     : hasMidasImportState
       ? 'Midas pozisyonları doğrulanana kadar günlük değişim hesaplanmıyor'
@@ -708,7 +719,7 @@ export function renderPanel(ctx) {
   if (hasMidasTotal) {
     runDataChecks({
       snapshot: midasSnapshot, rows: displayPositions, stockAccount, cryptoTotal, total: midasPortfolioTotal, recordTotal: calcTotal,
-      dailyAmount, history: valueHistory(), flows: cashflows(), start: trackingStart(), baseline: trackingBaseline(),
+      dailyAmount, dailyExtra, history: valueHistory(), flows: cashflows(), start: trackingStart(), baseline: trackingBaseline(),
       // Tahvilin kazancı kartlarda yok; karşılaştırmadan önce çıkarılır.
       totalGain: isNum(totalGain.total) ? totalGain.total - bondsProfit : null, openingRows,
       usdFxGain: (midasBaselineState()?.usdFxGainStart === trackingStart() ? Number(midasBaselineState()?.usdFxGain) || 0 : 0)
@@ -764,10 +775,10 @@ export function renderPanel(ctx) {
   /* ---------------------------------------------------------------- pozisyonlar */
 
   if (displayPositions.length) {
-    const groupTitles = { ETF: 'ETF’ler', Fon: 'Fonlar', Hisse: 'Hisseler', Kripto: 'Kripto', Diğer: 'Diğer Varlıklar' };
+    const groupTitles = { ETF: 'ETF’ler', Fon: 'Fonlar', Hisse: 'Hisseler', Kripto: 'Kripto', Tahvil: 'Tahvil / Eurobond', Diğer: 'Diğer Varlıklar' };
     const positionGroups = groupAssetRows(displayPositions).map((group) => ({
       ...group,
-      rows: [...group.rows].sort((a, b) => (b.allocationPct ?? -1) - (a.allocationPct ?? -1)),
+      rows: [...group.rows].sort((a, b) => (b.frozen ? -1 : b.marketValueTRY ?? -1) - (a.frozen ? -1 : a.marketValueTRY ?? -1)),
       // Grup değeri ve payı tasfiyedekiler hariç (kutucukları yine listelenir).
       groupValue: group.rows.reduce((sum, row) => sum + (row.frozen ? 0 : row.marketValueTRY || 0), 0),
     })).sort((a, b) => b.groupValue - a.groupValue);
@@ -822,7 +833,7 @@ export function renderPanel(ctx) {
       table.element));
   }
 
-  // Bankadan alınan tahvil/eurobond: değeri dekonttaki faiz ve kupondan her gün hesaplanır.
+  // Bankadan alınan tahvil/eurobond: değeri iki ödeme arasında sabit; kâr kupon ve vade günü yazılır (bonds.js).
   {
     const today = todayInIstanbul();
     const held = bonds().filter((bond) => isNum(bondValueTRY(bond, today)) && bondValueTRY(bond, today) > 0);
@@ -840,7 +851,7 @@ export function renderPanel(ctx) {
       });
       root.append(toneCard({
         tone: 'teal', icon: '%', title: 'Tahvil / Eurobond',
-        sub: 'bankadan · değer dekonttaki faiz ve kupondan',
+        sub: 'bankadan · alış değeriyle; kâr kupon ve vade günü yazılır',
         figure: tl(bondsNow),
         figureSub: portfolioTotal > 0 ? `portföyün ${pct(bondsNow / portfolioTotal * 100, 1)}` : `${held.length} tahvil`,
         collapsible: 'panel-tahvil',

@@ -1,8 +1,8 @@
 /* Tahvil / eurobond: bankadan alınan, dekont yapıştırılarak eklenen varlıklar.
 
-   Değer internetten fiyat çekmeden, dekonttaki bilgilerle hesaplanır: ödenen tutar ile tahvilin
-   kalan ödemeleri (kuponlar + vadede anapara) arasındaki getiri oranı bulunur ve her gün kalan
-   ödemeler bu oranla bugüne indirilir. Alış günü değer tam ödenen tutardır, vadede anaparaya iner.
+   Değer internetten fiyat çekmeden, dekonttaki bilgilerle hesaplanır ve iki ödeme arasında sabittir:
+   kâr her güne bölünmez, kupon bankaya geçtiği gün ve vadede yazılır (bondValueNative). Kalan
+   ödemelerin indirilmiş değeri (piyasa tahmini) yalnızca bilgi ve banka tablosunu okumak içindir.
 
    Portföy hesabında: alış günü ödenen para "yatırılan para" sayılır (bankadan geldi); kupon ve
    vade ödemeleri banka hesabına geçtiği için o gün portföyden çıkan para sayılır. Böylece kupon
@@ -287,11 +287,12 @@ export function lastBondMark(bond, date) {
 }
 
 /**
- * Tahvilin o günkü değeri (kendi para biriminde): kalan ödemelerin bugüne indirilmiş toplamı.
+ * Piyasa değeri tahmini (kendi para biriminde): kalan ödemelerin bugüne indirilmiş toplamı.
  * Bankanın tablosundan piyasa değeri kaydedildiyse o günden sonra o değerin getirisiyle indirilir
  * (kayıt günü değer bankadakiyle aynıdır); öncesinde alış dekontunun getirisi kullanılır.
+ * Yalnızca bilgi ve banka tablosunu okurken karşılaştırma için; portföy değeri bondValueNative.
  */
-export function bondValueNative(bond, date) {
+export function bondMarketValueNative(bond, date) {
   if (!ISO.test(date || '') || date < bond.buyDate) return null;
   if (date >= bondEndDate(bond)) return 0;
   const flows = bondCashflows(bond);
@@ -300,6 +301,32 @@ export function bondValueNative(bond, date) {
   if (!Number.isFinite(rate)) return null;
   return flows.filter((f) => f.date > date)
     .reduce((sum, f) => sum + f.amount / (1 + rate) ** (daysBetween(date, f.date) / 365), 0);
+}
+
+/** Alışta ödenen işlemiş faiz (kendi para biriminde): dekontta kirli − temiz fiyat, yoksa kupon planından. */
+export function purchaseAccrued(bond) {
+  if (!(bond?.nominal > 0)) return 0;
+  if (bond.dirtyPrice > 0 && bond.cleanPrice > 0) return Math.max(0, (bond.dirtyPrice - bond.cleanPrice) * bond.nominal / 100);
+  return accruedInterest(bond, bond.buyDate);
+}
+
+/**
+ * Tahvilin portföydeki değeri (kendi para biriminde). İki ödeme arasında sabittir; kâr her güne
+ * bölünmez, kupon bankaya geçtiği gün ve vadede (ya da satışta) yazılır:
+ * - alıştan ilk kupon gününe kadar: ödenen tutar (alışta ödenen işlemiş faiz dahil);
+ * - ilk kupon gününden sonra: alış maliyeti = ödenen − alıştaki işlemiş faiz. Böylece ilk kupon
+ *   günü yalnızca elde tutulan günlerin faizi kâr yazılır;
+ * - satış ya da vade günü: 0 (gelen para o gün portföyden çıkan para sayılır, fark kâr/zarardır).
+ * Eurobondun TL karşılığı her gün o günün kuruyla hesaplanır (bondValueTRY).
+ * Bankanın tablosundan okunan piyasa değeri bu değeri değiştirmez (bilgi olarak gösterilir).
+ */
+export function bondValueNative(bond, date) {
+  if (!ISO.test(date || '') || !ISO.test(bond?.buyDate || '') || date < bond.buyDate) return null;
+  if (date >= bondEndDate(bond)) return 0;
+  if (!(bond.paid > 0)) return null;
+  const firstCoupon = bondCashflows(bond).find((flow) => flow.kind === 'kupon' && flow.date > bond.buyDate);
+  if (!firstCoupon || date < firstCoupon.date) return bond.paid;
+  return Math.max(0, bond.paid - purchaseAccrued(bond));
 }
 
 /** O günün kuru (TL karşılığı); kur o gün yoksa önceki günlere bakılır. */
@@ -330,6 +357,69 @@ const activeBonds = (list) => (list || bonds()).filter((bond) => bond?.buyDate &
 /** Bütün tahvillerin o günkü TL değeri toplamı. */
 export function bondsValueOn(date, list = null) {
   return activeBonds(list).reduce((sum, bond) => sum + (bondValueTRY(bond, date) || 0), 0);
+}
+
+/**
+ * Eldeki tahviller, Dağılım ve aylık kayıtlarda pozisyon gibi: aynı ISIN'in alışları birleşir.
+ * Kâr/zarar alıştan beri (TL): bugünkü değer + bankaya geçen kupon/satış − ödenen tutar.
+ * Günlük değişim yok: değer piyasa fiyatı değil dekonttaki getiriden hesaplanan düzgün bir eğri,
+ * kupon da belli günlerde bankaya geçer. İşleyen faiz kazanç ve getiriye zamanla girer.
+ * Döner: [{ code (ISIN), name, label: 'TL tahvil'|'Eurobond', kind: 'BOND', currency, units (nominal),
+ *          marketValueTRY, dailyPLTRY: null, dailyPct: null, totalPLTRY, totalPct }]
+ */
+export function bondPositionRows(date, list = null) {
+  if (!ISO.test(date || '')) return [];
+  const byIsin = new Map();
+  for (const bond of activeBonds(list)) {
+    const value = bondValueTRY(bond, date);
+    if (!(value > 0)) continue;
+    const buyFx = bondFx(bond.currency, bond.buyDate);
+    const paid = Number.isFinite(buyFx) ? bond.paid * buyFx : null;
+    const flows = bondCashflows(bond).filter((f) => f.date <= date);
+    const received = flows.reduce((sum, f) => sum + f.amount * (bondFx(bond.currency, f.date) || 0), 0);
+    const row = byIsin.get(bond.isin) || {
+      code: bond.isin, name: bond.name || bond.isin, label: bond.kind === 'eurobond' ? 'Eurobond' : 'TL tahvil',
+      kind: 'BOND', category: '', currency: bond.currency || 'TRY', units: 0, marketValueTRY: 0,
+      totalPLTRY: 0, cost: 0, costKnown: true,
+    };
+    row.units += Number(bond.nominal) || 0;
+    row.marketValueTRY += value;
+    if (Number.isFinite(paid)) { row.totalPLTRY += value + received - paid; row.cost += paid - received; } else row.costKnown = false;
+    byIsin.set(bond.isin, row);
+  }
+  return [...byIsin.values()].map(({ cost, costKnown, ...row }) => ({
+    ...row,
+    marketValueTRY: round(row.marketValueTRY),
+    dailyPLTRY: null,
+    dailyPct: null,
+    totalPLTRY: costKnown ? round(row.totalPLTRY) : null,
+    totalPct: costKnown && cost > 0 ? row.totalPLTRY / cost * 100 : null,
+  })).sort((a, b) => b.marketValueTRY - a.marketValueTRY);
+}
+
+/** Aylık kayıttaki satır biçimi (store → monthlySnapshots.rows). */
+export const bondSnapshotRow = (row) => ({
+  code: row.code, group: 'Tahvil', label: row.label, currency: row.currency, units: row.units, price: null,
+  value: row.marketValueTRY, unitTRY: row.units > 0 ? row.marketValueTRY / row.units : null,
+  totalPLTRY: row.totalPLTRY, purchasePLTRY: null, totalPct: row.totalPct, frozen: false,
+});
+
+/**
+ * Tahvil eklenmeden önce yazılmış ay sonu kayıtları: o günün tahvil değeri satır olarak eklenir,
+ * toplam da artar. Kayıtta tahvil satırı varsa (ya da o gün elde tahvil yoksa) kayıt aynen döner.
+ */
+export function snapshotsWithBonds(snapshots, list = null) {
+  const out = {};
+  for (const [month, snap] of Object.entries(snapshots || {})) {
+    const rows = !snap?.date || !Array.isArray(snap.rows) || snap.rows.some((row) => row.group === 'Tahvil')
+      ? [] : bondPositionRows(snap.date, list);
+    out[month] = rows.length ? {
+      ...snap,
+      total: round((Number(snap.total) || 0) + rows.reduce((sum, row) => sum + row.marketValueTRY, 0)),
+      rows: [...snap.rows, ...rows.map(bondSnapshotRow)],
+    } : snap;
+  }
+  return out;
 }
 
 /**
@@ -450,7 +540,7 @@ export function parsePortfolioTable(text, list = null, date = istanbulToday()) {
     const at = codesOn.findIndex((codes) => codes.includes(isin));
     if (at < 0) continue;
     const nominal = group.reduce((sum, bond) => sum + bond.nominal, 0);
-    const model = group.reduce((sum, bond) => sum + (bondValueNative(bond, date) || 0), 0);
+    const model = group.reduce((sum, bond) => sum + (bondMarketValueNative(bond, date) || 0), 0);
     const accrued = group.reduce((sum, bond) => sum + accruedInterest(bond, date), 0);
     if (!(model > 0) || !(nominal > 0)) continue;
     let value = null;

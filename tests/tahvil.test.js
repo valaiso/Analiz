@@ -31,33 +31,52 @@ test('Alış dekontu okunur (iki sütunlu ve tek boşluklu yapıştırma aynı s
   assert.deepEqual(b.parseBondReceipt(ALIS.replace(/ {2,}/g, ' ')), r);
 });
 
-test('Kupon oranı kirli − temiz fiyattan çıkar; alış günü değer ödenen tutar, kupon günü değer kupon kadar düşer', () => {
+test('Kupon oranı kirli − temiz fiyattan çıkar; değer iki ödeme arasında sabit: ilk kupona kadar ödenen, sonra alış maliyeti', () => {
   const bond = { ...b.bondFromReceipt(b.parseBondReceipt(ALIS), 'tahvil'), id: 't', coupons: [] };
   const dates = b.couponDates(bond);
   assert.equal(dates.length, 4);
   assert.equal(dates.at(-1), '2031-12-29');
   // 60 günde 5 puan işlemiş → 182 günlük dönemde ≈15,17 puan.
   near(bond.couponRate, 5 * b.daysBetween('2030-01-01', dates[0]) / 60, 0.01);
+  // Alışta ödenen işlemiş faiz: (kirli 105 − temiz 100) × 2.000 / 100.
+  near(b.purchaseAccrued(bond), 100);
   near(b.bondValueNative(bond, '2030-03-02'), 2100);
-  const before = b.bondValueNative(bond, b.daysBetween(dates[0], dates[0]) === 0 ? '2030-07-01' : dates[0]);
-  const after = b.bondValueNative(bond, dates[0]);
-  assert.ok(before > after, 'kupon günü değer düşmeli');
-  near(before - after, 2000 * bond.couponRate / 100, 3);
+  const dayBefore = new Date(Date.parse(`${dates[0]}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  near(b.bondValueNative(bond, '2030-05-15'), 2100, 1e-9);
+  near(b.bondValueNative(bond, dayBefore), 2100, 1e-9);
+  // İlk kupon günü: alış maliyeti (ödenen − alıştaki işlemiş faiz); sonraki kuponlarda değişmez.
+  near(b.bondValueNative(bond, dates[0]), 2000, 1e-9);
+  near(b.bondValueNative(bond, dates[2]), 2000, 1e-9);
   assert.equal(b.bondValueNative(bond, '2031-12-29'), 0);
   assert.equal(b.bondValueNative(bond, '2030-03-01'), null);
 });
 
-test('Alış para girişi, kupon para çıkışı: getiri hesabında kupon günü zarar görünmez', () => {
+test('Alış para girişi, kupon para çıkışı: kâr her güne bölünmez, kupon günü elde tutulan günlerin faizi yazılır', () => {
   const bond = { ...b.bondFromReceipt(b.parseBondReceipt(ALIS), 'tahvil'), id: 't', coupons: [] };
-  const first = b.couponDates(bond)[0];
-  const flows = b.bondFlows(first, [bond]);
+  const dates = b.couponDates(bond);
+  const first = dates[0];
+  const flows = b.bondFlows('2031-12-31', [bond]);
   assert.equal(flows[0].amount, 2100);
   assert.equal(flows[0].date, '2030-03-02');
-  near(flows[1].amount, -2000 * bond.couponRate / 100);
-  // Kupon gününde değer düşüşü + kupon çıkışı = yalnızca bir günlük faiz.
-  const dayBefore = new Date(Date.parse(`${first}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
-  const change = b.bondValueNative(bond, first) - b.bondValueNative(bond, dayBefore) - flows[1].amount;
-  assert.ok(change > 0 && change < 5, String(change));
+  const coupon = 2000 * bond.couponRate / 100;
+  near(flows[1].amount, -coupon);
+  // Günlük kâr = değer değişimi − portföyden çıkan para (kupon/anapara bankaya geçer).
+  const shift = (date, days) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  const dayGain = (date) => {
+    const out = flows.filter((f) => f.date === date).reduce((sum, f) => sum + f.amount, 0);
+    return b.bondValueNative(bond, date) - b.bondValueNative(bond, shift(date, -1)) - out;
+  };
+  // Kupon olmayan günlerde kâr yok.
+  assert.equal(dayGain('2030-05-15'), 0);
+  assert.equal(dayGain(shift(first, 5)), 0);
+  // İlk kupon günü: kupon − alışta ödenen işlemiş faiz (yalnızca elde tutulan günlerin faizi).
+  near(dayGain(first), coupon - 100, 1e-6);
+  near(dayGain(first), coupon * b.daysBetween('2030-03-02', first) / b.daysBetween('2030-01-01', first), 0.5);
+  // Sonraki kupon günü kuponun tamamı; vade günü son kupon + (anapara − alış maliyeti).
+  near(dayGain(dates[1]), coupon, 1e-6);
+  near(dayGain('2031-12-29'), coupon + 2000 - 2000, 1e-6);
+  // Toplam kâr = gelen kuponlar + anapara − ödenen.
+  near(-flows.reduce((sum, f) => sum + f.amount, 0), 4 * coupon + 2000 - 2100, 1e-6);
 });
 
 test('Kupon dekontu okunur; satıştan sonra tahvil portföyde yok', () => {
@@ -191,7 +210,7 @@ test('Bankanın portföy tablosu: piyasa değeri sütundan, fiyattan (temizse fa
     buyDate: '2030-03-02', issueDate: '2030-01-01', maturity: '2031-12-29',
   };
   const day = '2030-06-01';
-  const model = b.bondValueNative(bond, day);
+  const model = b.bondMarketValueNative(bond, day);
   const accrued = b.accruedInterest(bond, day);
   assert.ok(model > 0 && accrued > 0);
   const tr = (n, d = 2) => n.toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -222,17 +241,21 @@ test('Bankanın portföy tablosu: piyasa değeri sütundan, fiyattan (temizse fa
   assert.deepEqual(b.parsePortfolioTable(`ISIN\tPiyasa Değeri\nTRT010199T11\t${tr(model * 3)}`, [bond], day), []);
 });
 
-test('Piyasa değeri kaydı: o gün değer bankadakiyle aynı, öncesi dekont getirisiyle, vadede anapara', () => {
+test('Piyasa değeri kaydı: portföy değerini değiştirmez; piyasa tahmini o gün bankadakiyle aynı, vadede anapara', () => {
   const bond = {
     id: 't2', kind: 'tahvil', isin: 'TRT010199T11', currency: 'TRY', nominal: 2000, paid: 2100, couponRate: 15, couponCount: 4,
     buyDate: '2030-03-02', issueDate: '2030-01-01', maturity: '2031-12-29',
   };
-  const before = b.bondValueNative(bond, '2030-05-01');
-  const mark = { date: '2030-06-01', value: Math.round(b.bondValueNative(bond, '2030-06-01') * 0.97 * 100) / 100 };
+  const before = b.bondMarketValueNative(bond, '2030-05-01');
+  const mark = { date: '2030-06-01', value: Math.round(b.bondMarketValueNative(bond, '2030-06-01') * 0.97 * 100) / 100 };
   const marked = { ...bond, marks: b.withMark(bond, mark) };
-  near(b.bondValueNative(marked, '2030-05-01'), before);
-  near(b.bondValueNative(marked, '2030-06-01'), mark.value);
-  assert.ok(b.bondValueNative(marked, '2030-06-02') < b.bondValueNative(bond, '2030-06-02'));
+  // Portföydeki değer iki ödeme arasında sabit; banka tablosu onu değiştirmez.
+  assert.equal(b.bondValueNative(marked, '2030-06-01'), b.bondValueNative(bond, '2030-06-01'));
+  assert.equal(b.bondValueNative(marked, '2030-06-02'), 2100);
+  near(b.bondMarketValueNative(marked, '2030-05-01'), before);
+  near(b.bondMarketValueNative(marked, '2030-06-01'), mark.value);
+  assert.ok(b.bondMarketValueNative(marked, '2030-06-02') < b.bondMarketValueNative(bond, '2030-06-02'));
+  assert.equal(b.bondMarketValueNative(marked, '2031-12-29'), 0);
   assert.equal(b.bondValueNative(marked, '2031-12-29'), 0);
   // Aynı gün yeniden kaydedilirse eskisi yenilenir.
   assert.equal(b.withMark(marked, { date: '2030-06-01', value: 1 }).length, 1);

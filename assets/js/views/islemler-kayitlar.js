@@ -7,7 +7,7 @@ import {
   bonds, addBond, updateBond, removeBond,
 } from '../store.js';
 import {
-  parseBondReceipt, bondFromReceipt, bondValueNative, bondYield, bondCashflows, parsePortfolioTable, withMark, lastBondMark,
+  parseBondReceipt, bondFromReceipt, bondValueNative, bondMarketValueNative, bondYield, bondCashflows, parsePortfolioTable, withMark, lastBondMark,
 } from '../bonds.js';
 import { tonedSection } from './common.js';
 
@@ -97,8 +97,9 @@ export function bondSection(ctx, kind) {
         preview.textContent = quotes.map((quote) => {
           const diff = quote.value - quote.model;
           return `Piyasa değeri: ${quote.isin} · ${amountText(quote.value, quote.currency)} (${quote.how}) · `
-            + `şu an hesaplanan ${amountText(quote.model, quote.currency)} · fark ${diff >= 0 ? '+' : '−'}${amountText(Math.abs(diff), quote.currency)}`;
-        }).join('\n') + '\nBankadaki “piyasa değeri” ile aynıysa kaydet; tahvil bugünden itibaren bu değerle hesaplanır.';
+            + `tahmin ${amountText(quote.model, quote.currency)} · fark ${diff >= 0 ? '+' : '−'}${amountText(Math.abs(diff), quote.currency)}`;
+        }).join('\n') + '\nBankadaki “piyasa değeri” ile aynıysa kaydet. Bilgi olarak gösterilir; portföy değeri değişmez '
+          + '(tahvil iki ödeme arasında sabit, kâr kupon ve vade günü yazılır).';
         addButton.textContent = 'Piyasa değerini kaydet';
         addButton.disabled = false;
         return;
@@ -165,10 +166,11 @@ export function bondSection(ctx, kind) {
       const rate = bondYield(bond);
       const next = bondCashflows(bond).find((flow) => flow.date > today);
       const mark = lastBondMark(bond, today);
+      const market = bondMarketValueNative(bond, today);
       return h('tr', {},
         h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
           h('div', { class: 'dim', style: 'font-size:.75rem' }, `${bond.name || ''} · vade ${fmtDate(bond.maturity)}${bond.sale ? ` · ${fmtDate(bond.sale.date)} satıldı` : ''}`
-            + (mark ? ` · piyasa değeri ${fmtDate(mark.date)} banka tablosundan` : ''))),
+            + (isNum(market) && market > 0 ? ` · piyasa değeri ${mark ? `${fmtDate(mark.date)} banka tablosuna göre` : 'tahmini'} ${amountText(market, bond.currency)}` : ''))),
         h('td', {}, fmtUnits(bond.nominal)),
         h('td', {}, fmtDate(bond.buyDate)),
         h('td', {}, amountText(bond.paid, bond.currency)),
@@ -187,7 +189,8 @@ export function bondSection(ctx, kind) {
     })))) : null;
   return tonedSection(isEuro ? 'indigo' : 'teal', isEuro ? '€' : '%', isEuro ? 'Eurobond' : 'Tahvil / Bono',
     `Bankadan aldığın ${isEuro ? 'eurobondun (USD/EUR)' : 'TL tahvil ve bononun'} dekontunu yapıştır; sistem okuyup ekler. `
-      + 'Değer dekonttaki faiz ve kuponla her gün hesaplanır; bankanın portföy tablosunu yapıştırırsan piyasa değeriyle güncellenir. '
+      + 'Değer iki ödeme arasında sabittir: ilk kupona kadar ödediğin tutar, sonra alış maliyeti (alışta ödenen işlemiş faiz hariç). '
+      + 'Kâr her güne bölünmez; kupon bankaya geçtiği gün ve vadede yazılır. Bankanın portföy tablosunu yapıştırırsan piyasa değeri bilgi olarak görünür. '
       + 'Alış günü ödenen para yatırılan para sayılır; kupon ve vade ödemeleri bankaya geçtiği için o gün çıkan para sayılır. '
       + 'Müşteri no, IBAN gibi bilgiler saklanmaz.',
     textarea, preview,
