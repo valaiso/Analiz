@@ -67,12 +67,27 @@ export function positionTile(r, { type, valuesOk = true, accent, share = null } 
       { label: 'Günlük', className: 'col-daily', tone: r.frozen ? null : r.dailyPLNative, value: daily,
         sub: !r.frozen && isNum(r.dailyPct) ? pctSigned(r.dailyPct) : null },
       { label: 'Toplam K/Z', className: 'col-total', tone: r.frozen ? null : r.totalPLNative, value: total,
-        sub: !r.frozen && isNum(r.totalPct) ? pctSigned(r.totalPct) : null },
+        sub: !r.frozen && isNum(r.totalPctNative ?? r.totalPct) ? pctSigned(r.totalPctNative ?? r.totalPct) : null },
     ],
     foot: [`${fmtUnits(r.units)} adet`,
-      `${moneyByCurrency(r.price, r.currency)}${isNum(r.avgCost) ? ` · ort. ${moneyByCurrency(r.avgCost, r.currency)}` : ''}`,
+      `${moneyByCurrency(r.price, r.currency)}${costText(r)}`,
       fund ? feeText(r.code) : ''].filter(Boolean),
   });
+}
+
+// "3 Kasım'dan": ayın adına göre ek.
+const MONTHS_FROM = ['Ocak’tan', 'Şubat’tan', 'Mart’tan', 'Nisan’dan', 'Mayıs’tan', 'Haziran’dan',
+  'Temmuz’dan', 'Ağustos’tan', 'Eylül’den', 'Ekim’den', 'Kasım’dan', 'Aralık’tan'];
+const sinceDay = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))
+  ? `${Number(iso.slice(8, 10))} ${MONTHS_FROM[Number(iso.slice(5, 7)) - 1]}` : 'Başlangıçtan');
+
+/** Kartın alt satırındaki maliyet: Toplam K/Z takip başlangıcından ölçülüyorsa o günden beri ortalama
+ *  (K/Z ile aynı taban), yoksa Midas'ın ortalama maliyeti. */
+function costText(r) {
+  if (r.totalSinceTrackingStart && isNum(r.sinceStartUnitCost)) {
+    return ` · ${sinceDay(r.sinceStartDate)} ort. ${moneyByCurrency(r.sinceStartUnitCost, r.currency)}`;
+  }
+  return isNum(r.avgCost) ? ` · ort. ${moneyByCurrency(r.avgCost, r.currency)}` : '';
 }
 
 const pctTr = (value, digits) => `%${value.toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;

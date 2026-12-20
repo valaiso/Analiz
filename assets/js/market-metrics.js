@@ -3,7 +3,7 @@
    asset-groups.js bunları kullanır ve dışa aktarır; diğer modüller asset-groups.js üzerinden içe aktarır. */
 
 import { isTurkishMarketClosed } from './holidays.js';
-import { DB, cachedHistory, exactPriceAtIndex, lastIndex, usdTryAtIndex } from './data.js';
+import { DB, cachedHistory, exactPriceAtIndex, indexForDate, lastIndex, usdTryAtIndex } from './data.js';
 import { getMidasAccountSnapshot, trackingStart, trackingBaseline, setTrackingBaseline, sinceStartLedger } from './store.js';
 
 // Temerrüde düşen, alım-satımı olmayan fonlar: fiyat Midas'taki değerde sabit,
@@ -72,6 +72,8 @@ function istanbulToday() {
 /**
  * Kartlardaki "Toplam" K/Z takip başlangıcından ölçülür: başlangıç günü elde olan adetlerin
  * maliyeti o günkü değeridir; sonradan alınan adetler Midas alış maliyetiyle sayılır.
+ * totalPLTRY / totalPct TL'dir (dolar varlıkta kur etkisi dahil); kartta gösterilen totalPLNative /
+ * totalPctNative varlığın kendi para birimiyledir (dolar varlıkta başlangıç kuruyla dolar maliyeti).
  * Başlangıç günü boyunca o günün değerleri başlangıç olarak kaydedilir (gün sonu değeri kalır).
  */
 export function addSiteMarketMetrics(positions) {
@@ -97,36 +99,55 @@ export function addSiteMarketMetrics(positions) {
     const b = base.rows?.[row.code];
     if (!b || row.frozen || !Number.isFinite(row.totalPLTRY) || !Number.isFinite(row.marketValueTRY) || !(row.units > 0)) return row;
     const entry = ledger[row.code];
+    const usd = row.currency === 'USD';
+    // Başlangıç günü kuru: başlangıç değeri (TL) dolar varlıkta bununla dolara çevrilir.
+    const startFx = usd ? currencyFxToTRY(row.code, 'USD', indexForDate(start)) : 1;
+    let cost;
+    let costNative = null;
     if (entry && Number.isFinite(entry.cost) && Math.abs(entry.units - row.units) <= Math.max(1e-6, row.units * 1e-6)) {
       // Satış/alım sonrası: başlangıç değerinden yürüyen maliyet (satılan adetlerin kârı gerçekleşene geçti).
-      const totalPLTRY = Math.round((row.marketValueTRY - entry.cost) * 100) / 100 + 0;
-      const fxNative = row.price > 0 ? row.marketValueTRY / (row.units * row.price) : null;
-      return {
-        ...row,
-        totalPLTRY,
-        totalPLNative: Number.isFinite(fxNative) && fxNative > 0 ? totalPLTRY / fxNative : row.totalPLNative,
-        totalPct: entry.cost > 0 ? totalPLTRY / entry.cost * 100 : null,
-        totalSinceTrackingStart: true,
-        purchasePLTRY: row.totalPLTRY,
-      };
+      cost = entry.cost;
+      costNative = usd ? (Number.isFinite(entry.costNative) ? entry.costNative : null) : cost;
+    } else {
+      const midasCostNow = row.marketValueTRY - row.totalPLTRY;
+      const keptUnits = Math.min(row.units, b.units);
+      const newUnits = row.units - keptUnits;
+      // Sonradan alınan adetler kendi alış fiyatıyla: Midas toplam maliyetindeki artış. (Ortalama
+      // maliyet eski ucuz alışları da içerdiği için yeni adetleri olduğundan ucuz gösteriyordu.)
+      const newCost = newUnits <= 0 ? 0
+        : Number.isFinite(b.midasCost) && midasCostNow - b.midasCost > 0 ? midasCostNow - b.midasCost
+          : newUnits * (midasCostNow / row.units);
+      cost = keptUnits * b.unitTRY + newCost;
+      if (!usd) costNative = cost;
+      else if (Number.isFinite(startFx) && startFx > 0 && row.price > 0 && Number.isFinite(row.totalPLNative)) {
+        // Aynı hesap dolarla: Midas maliyeti (adet × ortalama maliyet) ve başlangıç değeri başlangıç kuruyla.
+        const midasCostNowNative = row.units * row.price - row.totalPLNative;
+        const newCostNative = newUnits <= 0 ? 0
+          : Number.isFinite(b.midasCost) && midasCostNowNative - b.midasCost / startFx > 0 ? midasCostNowNative - b.midasCost / startFx
+            : newUnits * (midasCostNowNative / row.units);
+        costNative = keptUnits * b.unitTRY / startFx + newCostNative;
+      }
     }
-    const midasCostNow = row.marketValueTRY - row.totalPLTRY;
-    const keptUnits = Math.min(row.units, b.units);
-    const newUnits = row.units - keptUnits;
-    // Sonradan alınan adetler kendi alış fiyatıyla: Midas toplam maliyetindeki artış. (Ortalama
-    // maliyet eski ucuz alışları da içerdiği için yeni adetleri olduğundan ucuz gösteriyordu.)
-    const newCost = newUnits <= 0 ? 0
-      : Number.isFinite(b.midasCost) && midasCostNow - b.midasCost > 0 ? midasCostNow - b.midasCost
-        : newUnits * (midasCostNow / row.units);
-    const cost = keptUnits * b.unitTRY + newCost;
     const totalPLTRY = Math.round((row.marketValueTRY - cost) * 100) / 100 + 0; // −0,00 yerine 0
+    // Kartta varlığın kendi para birimiyle: dolar varlıkta 3 Kasım'dan beri dolar kârı (kur etkisi
+    // hariç; TL tutarı ve grup toplamları kur etkisini içerir). Dolar maliyeti bilinmiyorsa TL kârı
+    // bugünkü kurla çevrilir.
     const fxNative = row.price > 0 ? row.marketValueTRY / (row.units * row.price) : null;
+    const totalPLNative = Number.isFinite(costNative) && row.price > 0
+      ? (usd ? row.units * row.price - costNative : totalPLTRY)
+      : Number.isFinite(fxNative) && fxNative > 0 ? totalPLTRY / fxNative : row.totalPLNative;
+    const totalPct = cost > 0 ? totalPLTRY / cost * 100 : null;
     return {
       ...row,
       totalPLTRY,
-      totalPLNative: Number.isFinite(fxNative) && fxNative > 0 ? totalPLTRY / fxNative : row.totalPLNative,
-      totalPct: cost > 0 ? totalPLTRY / cost * 100 : null,
+      totalPLNative,
+      totalPct,
+      // Kartta gösterilen yüzde: varlığın kendi para birimiyle (TL varlıkta totalPct ile aynı).
+      totalPctNative: Number.isFinite(costNative) && costNative > 0 ? totalPLNative / costNative * 100 : totalPct,
+      // Başlangıçtan beri birim maliyet (varlığın para birimiyle): kartın alt satırında gösterilir.
+      sinceStartUnitCost: Number.isFinite(costNative) && costNative > 0 ? costNative / row.units : null,
       totalSinceTrackingStart: true,
+      sinceStartDate: start,
       purchasePLTRY: row.totalPLTRY, // alış maliyetine göre K/Z (stopaj bununla hesaplanır)
     };
   });

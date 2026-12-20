@@ -112,9 +112,26 @@ export function createTrackingRecords(store) {
   // ölçülür. Midas işlemleri yalnızca PC'de olduğu için PC hesaplar ve hesaba yazar.
   const sinceStartLedger = () => store.state.sinceStartLedgerCloud || null;
   function syncSinceStartLedger(ledger) {
-    const slim = JSON.stringify(ledger);
-    if (store.state.sinceStartLedgerCloud && JSON.stringify({ ...state.sinceStartLedgerCloud, at: undefined }) === JSON.stringify({ ...ledger, at: undefined })) return false;
-    store.state.sinceStartLedgerCloud = { ...JSON.parse(slim), at: new Date().toISOString() };
+    const previous = store.state.sinceStartLedgerCloud;
+    if (previous && JSON.stringify({ ...previous, at: undefined }) === JSON.stringify({ ...ledger, at: undefined })) return false;
+    store.state.sinceStartLedgerCloud = { ...JSON.parse(JSON.stringify(ledger)), at: new Date().toISOString() };
+    // Taramadan önceki satışların kârı sonradan değişirse (hesap düzeltildi, eksik işlem eklendi) o
+    // taramanın defterindeki gerçekleşen kâr da aynı kadar düzeltilir; yoksa bir sonraki taramada
+    // bu fark para girişi/çıkışı sanılır.
+    if (previous) {
+      const shiftBook = (baseline) => {
+        const day = baseline?.book && Number.isFinite(baseline.book.realized) ? istanbulDay(baseline.at) : null;
+        if (!day) return baseline;
+        const before = (book) => (book?.realized || []).filter((sale) => sale.date < day)
+          .reduce((sum, sale) => sum + (Number(sale.amount) || 0), 0);
+        const delta = before(ledger) - before(previous);
+        if (Math.abs(delta) < 0.005) return baseline;
+        return { ...baseline, book: { ...baseline.book, realized: Math.round((baseline.book.realized + delta) * 100) / 100 } };
+      };
+      if (store.state.midasBaseline) store.state.midasBaseline = shiftBook(store.state.midasBaseline);
+      const pending = store.state.pendingCashflow;
+      if (pending?.previousBaseline) store.state.pendingCashflow = { ...pending, previousBaseline: shiftBook(pending.previousBaseline) };
+    }
     persist();
     return true;
   }
@@ -134,7 +151,7 @@ export function createTrackingRecords(store) {
     }
     store.state.valueHistory = history;
     if (store.state.trackingBaseline && store.state.trackingBaseline.startValue > amount) {
-      store.state.trackingBaseline = { ...state.trackingBaseline, startValue: round(store.state.trackingBaseline.startValue - amount) };
+      store.state.trackingBaseline = { ...store.state.trackingBaseline, startValue: round(store.state.trackingBaseline.startValue - amount) };
     }
     const snapshots = { ...(store.state.monthlySnapshots || {}) };
     for (const [month, snap] of Object.entries(snapshots)) {

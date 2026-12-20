@@ -127,22 +127,29 @@ export function attribution(holdings, netInvested) {
 
 /** Ay bazında net yatırılan tutar ve yıl bazında gerçekleşen kâr/zarar. */
 /**
- * @param baselineRows  takip başlangıcı fotoğrafı ({ KOD: { unitTRY } }). Verilirse başlangıç
+ * @param baselineRows  takip başlangıcı fotoğrafı ({ KOD: { units, unitTRY } }). Verilirse başlangıç
  *   gününde eldeki her adedin maliyeti o günkü değere çekilir: başlangıçtan sonraki satışların
- *   kârı, kartlar ve toplam kazançla aynı şekilde 3 Kasım değerinden ölçülür.
+ *   kârı, kartlar ve toplam kazançla aynı şekilde 3 Kasım değerinden ölçülür. Başlangıçta elde olup
+ *   alışı işlem geçmişinde görünmeyen adetler satılınca da (en çok fotoğraftaki adet kadar) bu değerle eşleşir.
  */
 export function cashflowCalendar(txs, fromDate = null, baselineRows = null) {
   const aylik = new Map();
   const gerceklesenYil = new Map();
   const satislar = [];                        // satış başına gerçekleşen kâr/zarar
-  const pozisyon = new Map();                 // ortalama maliyet takibi
+  const pozisyon = new Map();                 // ortalama maliyet takibi (TL ve varlığın kendi para birimi)
+  // Başlangıç günü kuru: başlangıç değeri (TL) varlığın para birimine bununla çevrilir.
+  const startFx = (code) => fxToTRY(code, Math.max(0, indexForDate(fromDate)));
+  const fromStart = new Map();                // işlem geçmişinde alışı olmayan, başlangıçtan gelen adetler
   let rebased = false;
   const rebaseToStart = () => {
     rebased = true;
     if (!baselineRows) return;
     for (const [code, p] of pozisyon) {
       const unit = baselineRows[code]?.unitTRY;
-      if (Number.isFinite(unit) && p.adet > EPS) p.maliyet = p.adet * unit;
+      if (Number.isFinite(unit) && p.adet > EPS) {
+        p.maliyet = p.adet * unit;
+        p.maliyetDoviz = p.adet * unit / startFx(code);
+      }
     }
   };
 
@@ -156,24 +163,39 @@ export function cashflowCalendar(txs, fromDate = null, baselineRows = null) {
     const fx = fxToTRY(t.code, Math.max(0, indexForDate(t.date)));
     const masraf = (Number(t.fee) || 0) * fx;
     const tutarTRY = t.units * t.price * fx;
-    const p = pozisyon.get(t.code) || { adet: 0, maliyet: 0 };
+    const p = pozisyon.get(t.code) || { adet: 0, maliyet: 0, maliyetDoviz: 0 };
 
     // Takip başlangıcından önceki işlemler yalnızca ortalama maliyeti kurar; sayılmaz.
     const counted = !fromDate || t.date >= fromDate;
     const excludeProfit = t.code === 'THF' || t.code === 'TP2' || !counted;
     if (t.type === 'SAT') {
+      // Başlangıçta elde olup alışı işlem geçmişinde görünmeyen adetler (geçmişten önce alınmış)
+      // satılınca başlangıç değeriyle eşleşir; yoksa satışın büyük kısmı maliyetsiz kalır ve kârı sayılmaz.
+      const base = fromDate && counted && baselineRows?.[t.code];
+      if (base && Number.isFinite(base.unitTRY) && t.units > p.adet + EPS) {
+        const eklenen = Math.min(t.units - p.adet, Math.max(0, (Number(base.units) || 0) - (fromStart.get(t.code) || 0)));
+        if (eklenen > EPS) {
+          fromStart.set(t.code, (fromStart.get(t.code) || 0) + eklenen);
+          p.adet += eklenen;
+          p.maliyet += eklenen * base.unitTRY;
+          p.maliyetDoviz += eklenen * base.unitTRY / startFx(t.code);
+        }
+      }
       const miktar = Math.min(t.units, p.adet);
       const ortalama = p.adet > EPS ? p.maliyet / p.adet : 0;
+      const ortalamaDoviz = p.adet > EPS ? p.maliyetDoviz / p.adet : 0;
       const kar = miktar * t.price * fx - masraf - miktar * ortalama;
       if (!excludeProfit) {
         gerceklesenYil.set(yil, (gerceklesenYil.get(yil) || 0) + kar);
         satislar.push({ date: t.date, code: t.code, amount: kar, unmatched: t.units > p.adet + EPS });
       }
       p.maliyet = Math.max(0, p.maliyet - miktar * ortalama);
+      p.maliyetDoviz = Math.max(0, p.maliyetDoviz - miktar * ortalamaDoviz);
       p.adet = Math.max(0, p.adet - miktar);
       if (counted) aylik.set(ay, (aylik.get(ay) || 0) - (miktar * t.price * fx - masraf));
     } else {
       p.maliyet += tutarTRY + masraf;
+      p.maliyetDoviz += t.units * t.price + (Number(t.fee) || 0);
       p.adet += t.units;
       if (counted) aylik.set(ay, (aylik.get(ay) || 0) + tutarTRY + masraf);
     }
@@ -185,9 +207,10 @@ export function cashflowCalendar(txs, fromDate = null, baselineRows = null) {
     monthly: [...aylik.entries()].sort().map(([month, amount]) => ({ month, amount })),
     realizedByYear: [...gerceklesenYil.entries()].sort().map(([year, amount]) => ({ year, amount })),
     realizedSales: satislar,
-    // Başlangıçtan beri maliyet (elde kalan adet ve TL maliyeti); kartlar bununla ölçülür.
+    // Başlangıçtan beri maliyet (elde kalan adet, TL maliyeti ve varlığın kendi para birimindeki
+    // maliyeti: dolar varlıkta dolar); kartlar bununla ölçülür.
     sinceStart: Object.fromEntries([...pozisyon].filter(([, p]) => p.adet > EPS)
-      .map(([code, p]) => [code, { units: p.adet, cost: p.maliyet }])),
+      .map(([code, p]) => [code, { units: p.adet, cost: p.maliyet, costNative: p.maliyetDoviz }])),
   };
 }
 

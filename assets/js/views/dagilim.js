@@ -1,6 +1,6 @@
 /* Dağılım: Midas canlı pozisyonları veya manuel işlem kayıtlarından türetilir. */
 
-import { h, tl, tlSigned, pct, pctSigned, colorAt, isNum, money } from '../util.js';
+import { h, tl, tlSigned, pct, pctSigned, colorAt, isNum, money, fmtDate } from '../util.js';
 import { donutWithLegend, barChart, stackedAreaChart } from '../charts.js';
 import { weightHistory, attribution } from '../insights.js';
 import { transactions, getMidasAccountSnapshot, monthlySnapshots } from '../store.js';
@@ -216,12 +216,14 @@ export function renderDagilim(ctx) {
           h('tbody', {}, rows.map((row) => h('tr', {},
             h('td', {}, h('span', { class: 'asset-cell' }, assetLogo(row.code, { kind: row.kind, currency: row.currency }), h('span', { class: 'code-chip' }, row.code))),
             h('td', { class: cls2(row.totalPLNative) }, signedCurrency(row.totalPLNative, currency)),
-            h('td', { class: cls2(row.totalPct) }, isNum(row.totalPct) ? pctSigned(row.totalPct, 2) : '—'))))));
+            h('td', { class: cls2(row.totalPctNative ?? row.totalPct) }, isNum(row.totalPctNative ?? row.totalPct) ? pctSigned(row.totalPctNative ?? row.totalPct, 2) : '—'))))));
         const groupPL = rows.reduce((sum, row) => sum + row.totalPLNative, 0);
         root.append(toneCard({
           ...(SECTION_TONES[group.label] || SECTION_TONES.Diğer),
           icon: '±', title: `${group.label} · Kâr/Zarar Katkısı (${currency})`,
-          sub: 'Açık pozisyonlarda Midas’ın güncel fiyatı, ortalama maliyeti ve adediyle hesaplanır',
+          sub: rows.some((row) => row.totalSinceTrackingStart)
+            ? `Takip başlangıcından (${fmtDate(rows.find((row) => row.sinceStartDate)?.sinceStartDate)}) beri, ${currency === 'USD' ? 'dolar bazında (kur etkisi hariç)' : 'güncel fiyat ve adetle'}`
+            : 'Açık pozisyonlarda Midas’ın güncel fiyatı, ortalama maliyeti ve adediyle hesaplanır',
           figure: signedCurrency(groupPL, currency), figureSub: `${rows.length} varlık`,
         }, box, table));
         barChart(box, { items: rows.map((row) => ({ label: row.code, value: row.totalPLNative })),

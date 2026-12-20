@@ -64,6 +64,7 @@ export function renderPanel(ctx) {
       syncSinceStartLedger({
         positions: Object.fromEntries(Object.entries(calc.sinceStart).map(([code, entry]) => [code, {
           units: Math.round(entry.units * 1e6) / 1e6, cost: Math.round(entry.cost * 100) / 100,
+          costNative: Math.round(entry.costNative * 1e4) / 1e4,
         }])),
         realized: calc.realizedSales.filter((sale) => sale.date >= trackingStart()).map((sale) => ({
           date: sale.date, code: sale.code, amount: Math.round(sale.amount * 100) / 100, unmatched: Boolean(sale.unmatched),
