@@ -1,31 +1,32 @@
 /* Panel: portföyün özeti - toplam değer, günlük ve toplam kazanç, pozisyonlar. */
 
-import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate, toast } from '../util.js';
-import { DB, indexForDate, cachedHistory, exactPriceAtIndex } from '../data.js';
-import { xirr } from '../portfolio.js';
-import { cashflowCalendar, realReturn, monthReturn, estimatedInflation } from '../insights.js';
-import { runDataChecks, isTefasFund } from '../verify.js';
-import { fifoLots, fifoStopaj, lotsMatchUnits } from '../tax.js';
+import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate } from '../util.js';
+import { DB, cachedHistory, exactPriceAtIndex } from '../data.js';
+import { cashflowCalendar, realReturn } from '../insights.js';
+import { runDataChecks } from '../verify.js';
 import { isTurkishMarketClosed } from '../holidays.js';
 import {
   transactions, daysSinceBackup, getMidasAccountSnapshot, valueHistory,
   recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, setPushTotals, cashflows,
-  midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
-  recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, fifoLotsCloud, syncFifoLots, sinceStartLedger, syncSinceStartLedger,
-  confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow, dividends, dividendsBetween, manualCashflowsBetween, addScanWindows,
-  bonds, settings, setSetting,
+  midasBaselineState, pendingCashflow, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
+  recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, sinceStartLedger, syncSinceStartLedger,
+  dividends, bonds, settings, setSetting,
 } from '../store.js';
-import { accountWindows, hasInteriorDays, pendingFlowDate, rebuildScanGaps, istanbulDay, scanTradesBetween } from '../scan-rebuild.js';
+import { rebuildScanGaps } from '../scan-rebuild.js';
 import {
   currentMidasPositions, currentMidasCryptoPositions, addSiteMarketMetrics, applyDailyMarketTransactions,
-  groupAssetRows, assetType, midasStockAccountValue, assetLabel, fundStopajRate, midasBaseline,
-  unexplainedChange, cashflowThreshold, weeklyMarketGain, accountBook, bookCashflow, usdCashFxGain,
+  groupAssetRows, assetType, midasStockAccountValue, assetLabel,
 } from '../asset-groups.js';
-import { tile, fundParts, groupTiles, plBadge } from './tiles.js';
+import { groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
 import { goalSection } from './goal.js';
-import { valueChartSection, cashflowMonthsCard, realizedCard, oversoldNotice, todayInIstanbul } from './panel-sections.js';
-import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondBookSchedule, bondValueTRY, bondYield, bondCashflows, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
+import {
+  valueChartSection, cashflowMonthsCard, realizedCard, oversoldNotice, bondHoldingsCard, todayInIstanbul,
+} from './panel-sections.js';
+import { heroSection } from './panel-hero.js';
+import { checkScanCashflow, pendingCashflowNotice } from './panel-cashflow.js';
+import { estimateStopaj, stopajCard, goalTaxRate } from './panel-stopaj.js';
+import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondBookSchedule, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
 
 /**
  * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
@@ -48,15 +49,6 @@ function signedCurrency(value, currency = 'TRY') {
   return `${value > 0 ? '+' : value < 0 ? '−' : ''}${rendered}`;
 }
 
-// Özet bandındaki kutu: sayfa açılınca günlük kazanç; dokununca toplam kazanç (panel her
-// dakika yeniden çizilse de seçim korunur, sayfa yenilenince günlüğe döner).
-let heroShowsTotal = false;
-// Gerçek getiri kutusu: sayfa açılınca son açıklanan TÜFE ayının getirisi; dokununca tüm zamanlar.
-let heroShowsAllTimeReal = false;
-// Özet bandındaki "ⓘ ayrıntı" açık mı (panel dakikada bir yeniden çizilince kapanmasın).
-let heroDetailsOpen = false;
-// Para hareketi sorusunda seçilen gün: panel dakikada bir yeniden çizilince öneriye dönmesin.
-let pendingDateChoice = { key: null, date: null };
 
 export function renderPanel(ctx) {
   const { analysis, navigate } = ctx;
@@ -377,351 +369,30 @@ export function renderPanel(ctx) {
 
   /* ------------------------------------------------- para giriş/çıkış tespiti */
 
-  // Yeni Midas taraması geldiyse önceki taramayla karşılaştır: fiyat
-  // hareketiyle açıklanamayan fark para yatırma/çekme olabilir; kullanıcıya sor.
-  const scannedBaseline = midasBaseline();
-  const previousBaseline = midasBaselineState();
-  // Dolar nakdin takip başlangıcından beri birikmiş kur farkı (veri kontrolünde kartların toplamına eklenir).
-  const usdFxGainBefore = previousBaseline?.usdFxGainStart === trackingStart() ? Number(previousBaseline?.usdFxGain) || 0 : 0;
-  // Defter (nakit + maliyet + gerçekleşen kâr) taramayla birlikte saklanır; sonraki taramada
-  // para girişi fiyatlardan değil bununla bulunur. Kriptoda varlık varsa defter kullanılmaz.
-  const currentBaseline = scannedBaseline ? {
-    ...scannedBaseline,
-    book: trackingStart() && !cryptoHasHoldings ? accountBook(
-      snapshotPositions.filter((row) => !row.midasCryptoSnapshot), stockAccount.scanCash ?? stockAccount.cash,
-      sinceStartLedger(), trackingBaseline()?.rows) : null,
-    usdFxGain: previousBaseline && previousBaseline.key !== scannedBaseline.key
-      ? usdFxGainBefore + usdCashFxGain(previousBaseline, scannedBaseline) : usdFxGainBefore,
-    usdFxGainStart: trackingStart() || null,
-  } : null;
-  // İki tarama arasında fiyat hareketiyle (aradaki alım-satımların kârı/zararı dahil) açıklanamayan değişim.
-  const detectCashflow = (before, after) => {
-    // Kripto hesabı ilk kez okunduysa eklenen değer para girişi değildir.
-    const cryptoNewlyCaptured = !before?.key?.split('|')[1] && after.key.split('|')[1];
-    const priceChange = before && !cryptoNewlyCaptured
-      ? unexplainedChange(before, after, scanTradesBetween(before.key, after.key)) : null;
-    const booked = priceChange ? bookCashflow(before.book, after.book, usdCashFxGain(before, after)) : null;
-    const rawChange = priceChange && Number.isFinite(booked) ? { ...priceChange, amount: booked, method: 'defter' } : priceChange;
-    if (!rawChange) return null;
-    // Bu aralıkta girilmiş temettüler para girişi değildir; elle girilen nakit zaten
-    // kayıtlıdır. İkisi de tespitten düşülür ki aynı para ikinci kez sorulmasın.
-    const from = String(before.at || '').slice(0, 10);
-    const to = String(after.at || '').slice(0, 10);
-    const amount = rawChange.amount - dividendsBetween(from, to) - manualCashflowsBetween(from, to);
-    // Eşik: son 1 haftanın piyasa kazancının %50'si, en az oynayan kısmın binde 1'i.
-    // Hafta, yeni taramanın gününden öncesine kadar sayılır (sorgulanan para kendini saymasın).
-    const weekly = weeklyMarketGain(valueHistory(), cashflows(), to);
-    const threshold = cashflowThreshold(before, weekly);
-    return { ...rawChange, amount, threshold, weekly, significant: Math.abs(amount) >= threshold };
-  };
-  if (currentBaseline && previousBaseline?.key !== currentBaseline.key) {
-    const change = detectCashflow(previousBaseline, currentBaseline);
-    const updated = updateMidasBaseline(currentBaseline, change?.significant ? change : null);
-    // İki tarama arasındaki günler okunan emirler ve para hareketleriyle düzeltilir (scan-rebuild.js).
-    if (updated && previousBaseline?.key) {
-      addScanWindows(currentBaseline.key, accountWindows(previousBaseline.key, currentBaseline.key).filter(hasInteriorDays));
-    }
-  } else if (currentBaseline?.book) {
-    attachBaselineBook(currentBaseline.key, currentBaseline.book);
-  }
-  // Bekleyen soru eski hesapla açılmış olabilir: aynı tarama için yeniden hesaplanır.
-  {
-    const open = pendingCashflow();
-    if (open?.previousBaseline && currentBaseline && open.key === currentBaseline.key) {
-      const again = detectCashflow(open.previousBaseline, currentBaseline);
-      if (again) revisePendingCashflow(open.key, again.amount, again.significant);
-    }
-  }
-  const pending = pendingCashflow();
-  if (pending) {
-    const deposit = pending.amount > 0;
-    // Para hangi gün girdi/çıktı: aradaki emirlerden önerilir, kullanıcı değiştirebilir. Gün,
-    // gerçek getiride ve aradaki günlerin düzeltilmesinde kullanılır.
-    const when = pendingFlowDate(pending);
-    const choiceKey = `${pending.key || ''}|${pending.date}|${pending.amount}`;
-    if (pendingDateChoice.key !== choiceKey) pendingDateChoice = { key: choiceKey, date: when.date };
-    const dateInput = h('input', {
-      type: 'date', value: pendingDateChoice.date, min: when.min, max: when.max,
-      'aria-label': deposit ? 'Paranın yatırıldığı gün' : 'Paranın çekildiği gün',
-      onchange: (event) => { pendingDateChoice = { key: choiceKey, date: event.target.value }; },
-    });
-    const chosenDate = () => {
-      const value = dateInput.value;
-      return value && value >= when.min && value <= when.max ? value : when.date;
-    };
-    const dateReason = when.reason === 'alim' ? 'aradaki alımlara önceki nakit ilk bu gün yetmedi'
-      : when.reason === 'satis' ? 'çekilen tutar kadar nakit ilk bu gün oluştu'
-        : 'aradaki işlemlerden gün çıkarılamadı; bilmiyorsan böyle bırak';
-    const dateField = h('div', { class: 'cashflow-date' },
-      h('label', {}, deposit ? 'Hangi gün yatırdın? ' : 'Hangi gün çektin? ', dateInput),
-      h('span', { class: 'dim' }, ` Öneri: ${fmtDate(when.date)} (${dateReason}).`));
-    root.append(h('div', { class: 'notice warn' },
-      h('strong', {}, deposit ? `Hesaba ${tl(pending.amount)} para eklendi mi?` : `Hesaptan ${tl(-pending.amount)} para çekildi mi?`),
-      ` Son iki Midas taraması arasında (${pending.from ? fmtDate(istanbulDay(pending.from) || pending.from.slice(0, 10)) : '—'} → ${fmtDate(istanbulDay(pending.to) || pending.date)}) toplam değer, hisse/fon/ETF/kripto fiyat hareketiyle açıklanamayacak kadar ${deposit ? 'arttı' : 'azaldı'}. `
-      + 'Evet dersen yatırılan para olarak kaydedilir ve gerçek getiri hesabında getiri sayılmaz. '
-      + 'Bu tutarın içinde temettü varsa İşlemler → Temettü Geliri’ne gir; temettü kadarı otomatik olarak getiriye geçer. ',
-      dateField,
-      h('button', {
-        class: 'btn btn-sm btn-primary', type: 'button', style: 'margin-left:6px',
-        onclick: () => { confirmPendingCashflow(null, chosenDate()); ctx.refresh(); },
-      }, deposit ? 'Evet, para ekledim' : 'Evet, para çektim'),
-      deposit ? h('button', {
-        class: 'btn btn-sm', type: 'button', style: 'margin-left:6px',
-        title: 'Kripto satıp parayı yatırım hesabına aktardıysan seç: yeni para sayılmaz, kâr gibi de görünmez',
-        onclick: () => { confirmPendingCashflow('kripto', chosenDate()); toast('Kripto aktarımı olarak kaydedildi; yeni para sayılmadı'); ctx.refresh(); },
-      }, 'Hayır, kripto parası aktarıldı') : null,
-      h('button', {
-        class: 'btn btn-sm', type: 'button', style: 'margin-left:6px',
-        onclick: () => { rejectPendingCashflow(); navigate('islemler'); },
-      }, 'Hayır, Midas’ı yeniden eşitle')));
-  }
+  // Yeni taramada fiyatla açıklanamayan fark para giriş/çıkışı olarak sorulur (panel-cashflow.js).
+  checkScanCashflow({ snapshotPositions, stockAccount, cryptoHasHoldings });
+  const cashflowNotice = pendingCashflowNotice(ctx);
+  if (cashflowNotice) root.append(cashflowNotice);
   // Geç okutulan taramada aradaki günler düzeltilir; değer değiştiyse panel yeniden çizilir.
   rebuildScanGaps().then((changed) => { if (changed) ctx.refresh(); })
     .catch((error) => console.warn('Aradaki günler düzeltilemedi', error));
   const real = hasMidasTotal ? realReturn(portfolioHistory(), portfolioFlows()) : null;
 
   const txs = ctx.analysisTransactions || transactions();
-  // Tahmini stopaj (bugün satılsa): aracı kurum gibi "ilk giren ilk çıkar" partileriyle.
-  // Partiler Midas işlem geçmişinden çıkarılır (yalnızca PC'de); adetleri Midas'la tutarsa
-  // hesaba yazılır ve telefon da aynı partileri kullanır. Tutmazsa (eksik geçmiş) Midas'ın
-  // ortalama maliyeti kullanılır. Geçmiş satışların kârı eklenmez: onların stopajı kesildi.
-  const hasMidasHistory = txs.some((tx) => tx.source === 'midas');
-  const cloudLots = fifoLotsCloud();
-  const lotsToSync = {};
-  const stopajRows = [];
-  for (const position of snapshotPositions) {
-    if (assetType(position.code, position.kind, position.category) !== 'Fon'
-      || ['THF', 'TP2'].includes(position.code) || !(position.units > 0) || !isNum(position.marketValueTRY)) continue;
-    let lots = null;
-    if (hasMidasHistory) {
-      const built = fifoLots(txs.filter((tx) => tx.source === 'midas'), position.code).lots;
-      if (lotsMatchUnits(built, position.units)) {
-        lots = built;
-        lotsToSync[position.code] = { units: position.units, lots: built.map((lot) => ({
-          date: lot.date, units: Math.round(lot.units * 1e6) / 1e6, unitCost: Math.round(lot.unitCost * 1e6) / 1e6,
-        })) };
-      }
-    } else if (cloudLots?.[position.code] && lotsMatchUnits(cloudLots[position.code].lots, position.units)) {
-      lots = cloudLots[position.code].lots;
-    }
-    const price = position.marketValueTRY / position.units;
-    if (lots) {
-      const result = fifoStopaj(lots, price, (date) => fundStopajRate(position.code, date, todayInIstanbul()));
-      if (result.profit > 0 || result.amount > 0) {
-        stopajRows.push({ code: position.code, profit: result.profit, rate: result.rate, reason: result.reason,
-          amount: result.amount, method: 'FIFO', lots: lots.length });
-      }
-      continue;
-    }
-    const purchasePL = Number.isFinite(position.purchasePLTRY) ? position.purchasePLTRY : position.totalPLTRY;
-    if (!(purchasePL > 0)) continue;
-    const { rate, reason } = fundStopajRate(position.code, '', todayInIstanbul());
-    stopajRows.push({ code: position.code, profit: purchasePL, rate, reason: `${reason} · ortalama maliyetle`, amount: purchasePL * rate, method: 'ortalama' });
-  }
-  if (hasMidasHistory && Object.keys(lotsToSync).length) syncFifoLots(lotsToSync);
-  stopajRows.sort((a, b) => b.amount - a.amount);
-  const stopajEstimate = stopajRows.reduce((sum, row) => sum + row.amount, 0);
-
-  // Finansal hedefin vergi sonrası hesabı: bundan sonraki kazancın vergi oranı, varlıkların değerine göre
-  // ortalama. Fonlar uzun vadede (1 yıl kuralı dahil) stopaj oranıyla, BIST hissesi ve kripto %0, ABD ETF'leri
-  // en düşük gelir vergisi dilimi %15, tahviller kupon stopajı ayarıyla.
-  const goalTaxPct = (() => {
-    let weighted = 0;
-    let total = 0;
-    for (const position of snapshotPositions) {
-      if (['THF', 'TP2'].includes(position.code) || !(position.marketValueTRY > 0)) continue;
-      const type = assetType(position.code, position.kind, position.category);
-      const usd = position.currency === 'USD' || String(position.kind || '').toUpperCase() === 'US_ETF';
-      const rate = type === 'Fon' || (type === 'ETF' && !usd) ? fundStopajRate(position.code, '2000-01-01', todayInIstanbul()).rate
-        : type === 'ETF' ? 0.15 : 0;
-      weighted += position.marketValueTRY * rate;
-      total += position.marketValueTRY;
-    }
-    if (bondsNow > 0) {
-      weighted += bondsNow * (Number(settings().bondCouponTaxPct) || 0) / 100;
-      total += bondsNow;
-    }
-    return total > 0 ? weighted / total * 100 : null;
-  })();
+  // Tahmini stopaj (bugün satılsa) ve finansal hedefin vergi oranı: panel-stopaj.js.
+  const { rows: stopajRows, total: stopajEstimate } = estimateStopaj(snapshotPositions, txs);
+  const goalTaxPct = goalTaxRate(snapshotPositions, bondsNow);
 
   /* ------------------------------------------------------------------ KPI'lar */
 
-  const totalValueText = hasMidasTotal ? tl(midasPortfolioTotal) : hasMidasImportState ? '—' : tl(totals.value);
-  const totalValueSub = hasMidasTotal
-    ? `Hisse/Fon/ETF ${tl(stockMidasTotal)}${stockAccount.cash > 0.5 && stockPositionsCaptured ? ` (${tl(stockAccount.cash)} nakit/takas dahil${stockAccount.cashUSD > 0 ? `; bunun ${tl(stockAccount.cashUSDTRY)} kadarı $${money(stockAccount.cashUSD, 2)} dolar, bugünün kuruyla` : ''})` : ''} + Kripto ${tl(cryptoTotal)}${midasTotalPartial ? ' · kısmi toplam' : ''}${frozenValue > 0.5 ? ` · ${tl(frozenValue)} tasfiyede (${frozenRows.map((row) => row.code).join(', ')}), hesaplamalara katılmaz` : ''}`
-    : hasMidasImportState
-      ? 'Midas’ın açık pozisyonları doğrulanana kadar hesaplanmıyor'
-      : `${totals.fundCount} varlık · ${fmtDate(totals.lastDate)}`;
-  const dailyAmount = hasMidasTotal ? siteDailyChange : hasMidasImportState ? null : totals.dayPL;
-  const dailyPctValue = hasMidasTotal ? siteDailyPct : hasMidasImportState ? null : totals.dayPct;
-  // Hangi fiyat gününün kullanıldığı: fonlar TEFAS'ın ilan ettiği fiyat günüyle (fonun değerleme
-  // günü izahnamesine göre önceki iş günü olabilir), ABD varlıkları son seans kapanışıyla.
-  const priceDatesOf = (rows) => [...new Set(rows.map((row) => row.quoteDate).filter(Boolean))].sort();
-  const liveRows = dailyRows.filter((row) => row.units > 0 && !row.frozen && !row.noDailyChange);
-  const fundDates = priceDatesOf(liveRows.filter((row) => isTefasFund(row)));
-  const bistDates = priceDatesOf(liveRows.filter((row) => row.currency !== 'USD' && !row.midasCryptoSnapshot && !isTefasFund(row)));
-  const usDates = priceDatesOf(liveRows.filter((row) => row.currency === 'USD'));
-  const short = (iso) => fmtDate(iso).replace(/ \d{4}$/, '');
-  const priceDateNote = [
-    fundDates.length ? `fonlar ${fundDates.map(short).join(' / ')} TEFAS fiyatıyla` : '',
-    bistDates.length ? `BIST hisseleri ${bistDates.map(short).join(' / ')} fiyatıyla` : '',
-    usDates.length ? `ABD ETF'leri ${usDates.map(short).join(' / ')} kapanışıyla` : '',
-  ].filter(Boolean).join(', ');
-  const dailyHint = hasMidasTotal
-    ? (isNum(siteDailyChange)
-      ? `Piyasa fiyatlarından hesaplandı${priceDateNote ? ` · ${priceDateNote}` : ''}${dailyLastSessionNote ? ` · ${dailyLastSessionNote}` : ''}${dailyCryptoScope ? ` · ${dailyCryptoScope}` : ''}${usdCashDaily ? ` · dolar nakdin kur farkı ${tlSigned(usdCashDaily)}` : ''}${dailyIncompleteHint ? ` · kısmi: ${dailyIncompleteHint}` : ''}`
-      : `Günlük fiyat hareketi hesaplanamadı; eksik: ${dailyIncompleteHint || 'açık pozisyon fiyatı bulunamadı'}`)
-    : hasMidasImportState
-      ? 'Midas pozisyonları doğrulanana kadar günlük değişim hesaplanmıyor'
-      : `${fmtDate(totals.prevDate)} kapanışına göre`;
-  const heroTrend = (value) => (value > 0 ? 'hero-up' : value < 0 ? 'hero-down' : '');
-  // Toplam kazanç: grafikteki "portföy değeri − yatırılan anapara" farkıyla aynı hesap
-  // (ilk kayıttan beri, para giriş/çıkışı hariç; yüzde zaman ağırlıklı). Maliyete göre
-  // kâr/zarar Fonlar/ETF/Kripto kartlarındaki "Toplam" rozetlerinde kalır.
-  // Bugünün kaydı en fazla 30 dakikada bir yazılır; kutu kartlarla aynı anı göstersin diye
-  // son kaydın yerine anlık toplam değer kullanılır.
-  const liveEnd = hasMidasTotal && midasSnapshotComplete && real?.endValue > 0 ? portfolioTotal : real?.endValue;
-  const totalGain = real && isNum(real.twr)
-    ? { total: liveEnd - real.startValue - real.netFlows, totalPct: ((1 + real.twr / 100) * (liveEnd / real.endValue) - 1) * 100 }
-    : { total: null, totalPct: null };
-  // Son açıklanan aylık TÜFE ve ait olduğu ay (ör. 3 Aralık'ta açıklanan "Kasım 2026 TÜFE %1,11").
-  // TÜFE serisi açıklandığı günden itibaren yeni değeri taşır; değerin ait olduğu ay, açıklandığı ayın bir öncesidir.
-  const cpi = (() => {
-    const values = (DB.benchmarks?.TUFE?.values || []).slice(0, indexForDate(todayInIstanbul()) + 1);
-    const est = estimatedInflation(values, 0);
-    let pub = todayInIstanbul();
-    for (let i = values.length - 1; i > 0; i -= 1) {
-      if (values[i] > 0 && values[i - 1] > 0 && values[i] !== values[i - 1]) { pub = DB.calendar[i] || pub; break; }
-    }
-    const measured = new Date(`${pub.slice(0, 7)}-15T12:00:00Z`);
-    measured.setUTCMonth(measured.getUTCMonth() - 1);
-    const name = new Intl.DateTimeFormat('tr-TR', { month: 'long', timeZone: 'UTC' }).format(measured);
-    const monthName = `${name.charAt(0).toLocaleUpperCase('tr')}${name.slice(1)}`;
-    const label = `${monthName} ${measured.getUTCFullYear()} TÜFE (son açıklanan)`;
-    return {
-      month: measured.toISOString().slice(0, 7),
-      monthName,
-      text: est ? `${label} %${est.monthly.toFixed(2).replace('.', ',')}` : `${label} —`,
-      shortText: est ? `TÜFE %${est.monthly.toFixed(2).replace('.', ',')}` : 'TÜFE —',
-    };
-  })();
-  // Gerçek getiri (para girişlerinden arındırılmış): normalde yanındaki TÜFE ile aynı ayın getirisi;
-  // yeni TÜFE açıklanınca o aya geçer. Tüm zamanlar görünümü "Toplam kazanç"taki yüzdeyle aynıdır.
-  const cpiMonthReturn = hasMidasTotal ? monthReturn(portfolioHistory(), portfolioFlows(), cpi.month) : null;
-  const dividendSum = (from, to) => dividends()
-    .filter((item) => item.date > from && (!to || item.date <= to) && item.date >= (trackingStart() || ''))
-    .reduce((sum, item) => sum + item.amount, 0);
-  const withDividends = (text, amount) => `${text}${amount > 0 ? ` · ${tl(amount)} temettü dahil` : ''}`;
-  // Telefonda kutular dar: aynı not kısa haliyle (ör. "TÜFE %1,11 · 3–30 Kas") gösterilir.
-  const dayRange = (from, to) => {
-    if (from.slice(0, 7) !== to.slice(0, 7)) return `${short(from)} – ${short(to)}`;
-    return `${Number(from.slice(8, 10))}–${short(to).replace(/^0/, '')}`;
-  };
-  const twoNotes = (longText, shortText) => [
-    h('small', { class: 'note-long' }, longText), h('small', { class: 'note-short' }, shortText)];
-  const cpiMonthNote = () => {
-    if (!cpiMonthReturn) return twoNotes(`${cpi.text} · ${cpi.monthName} için yeterli kayıt yok`, `${cpi.shortText} · kayıt yok`);
-    return twoNotes(withDividends(
-      `${cpi.text}${cpiMonthReturn.partial ? ` · getiri ${short(cpiMonthReturn.from)} – ${short(cpiMonthReturn.to)}` : ''}`,
-      dividendSum(cpiMonthReturn.from, cpiMonthReturn.to)),
-    `${cpi.shortText}${cpiMonthReturn.partial ? ` · ${dayRange(cpiMonthReturn.from, cpiMonthReturn.to)}` : ''}`);
-  };
-  const allTimeRealNote = () => (isNum(totalGain.totalPct)
-    ? twoNotes(withDividends(`${short(real.startDate)} – bugün · ${cpi.text}`, dividendSum(real.startDate)),
-      `${short(real.startDate).replace(/^0/, '')}’den beri · ${cpi.shortText}`)
-    : 'ikinci kayıt gününden itibaren');
-  // Para ağırlıklı getiri (XIRR): ne zaman ne kadar para eklendiği/çekildiği de hesaba girer ("senin paranın" getirisi).
-  // Zaman ağırlıklı "Gerçek getiri" ise para hareketlerinden etkilenmez; ikisi birlikte okunur.
-  const moneyWeighted = (() => {
-    if (!real || !(real.startValue > 0) || !(liveEnd > 0) || real.dates.length < 2) return null;
-    const end = todayInIstanbul();
-    const flows = [{ date: real.startDate, amount: -real.startValue }];
-    for (const flow of portfolioFlows()) {
-      const amount = Number(flow.amount) || 0;
-      if (amount && flow.date > real.startDate && flow.date <= end) flows.push({ date: flow.date, amount: -amount });
-    }
-    flows.sort((a, b) => a.date.localeCompare(b.date));
-    flows.push({ date: end, amount: liveEnd });
-    const annual = xirr(flows);
-    const days = Math.round((Date.parse(`${end}T12:00:00Z`) - Date.parse(`${real.startDate}T12:00:00Z`)) / 86400000);
-    if (!isNum(annual) || !(days > 0)) return null;
-    return { annual, days, period: ((1 + annual / 100) ** (days / 365) - 1) * 100 };
-  })();
-  const swapIcon = () => h('i', { class: 'hero-swap', 'aria-hidden': 'true' }, ' ⇄');
-  // Dokununca iki görünüm arasında geçen özet kutusu (klavyede Enter/Boşluk).
-  const heroToggle = (paint, flip) => {
-    const box = h('div', { class: 'hero-toggle', role: 'button', tabindex: '0' });
-    const toggle = () => { flip(); paint(box); };
-    box.addEventListener('click', toggle);
-    box.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
-    });
-    paint(box);
-    return box;
-  };
-  const heroGainBox = () => heroToggle((box) => {
-    const total = heroShowsTotal;
-    const amount = total ? (isNum(totalGain.totalPct) ? totalGain.total : null) : dailyAmount;
-    const share = total ? totalGain.totalPct : dailyPctValue;
-    box.replaceChildren(
-      h('span', {}, total ? 'Toplam kazanç' : 'Günlük kazanç', swapIcon()),
-      h('strong', { class: heroTrend(amount) }, isNum(amount) ? tlSigned(amount) : '—'),
-      h('em', { class: heroTrend(share) }, isNum(share) ? pctSigned(share) : ''));
-    box.title = 'Dokun: günlük ⇄ toplam kazanç';
-    box.setAttribute('aria-label', total ? 'Toplam kazanç; dokununca günlük kazanç' : 'Günlük kazanç; dokununca toplam kazanç');
-  }, () => { heroShowsTotal = !heroShowsTotal; });
-  const heroRealBox = () => heroToggle((box) => {
-    const allTime = heroShowsAllTimeReal;
-    const value = allTime ? totalGain.totalPct : cpiMonthReturn?.pct;
-    box.replaceChildren(
-      h('span', {}, `Gerçek getiri · ${allTime ? 'tüm zamanlar' : cpi.monthName}`, swapIcon()),
-      h('strong', { class: heroTrend(value) }, isNum(value) ? pctSigned(value) : '—'),
-      h('em', {}, ...[allTime ? allTimeRealNote() : cpiMonthNote()].flat()));
-    box.title = `Dokun: ${cpi.monthName} ⇄ tüm zamanlar`;
-    box.setAttribute('aria-label', allTime
-      ? `Tüm zamanların gerçek getirisi; dokununca ${cpi.monthName} ayı`
-      : `${cpi.monthName} ayının gerçek getirisi; dokununca tüm zamanlar`);
-  }, () => { heroShowsAllTimeReal = !heroShowsAllTimeReal; });
-  // Kurumsal özet bandı. Büyük rakam getiri ve kazancın hesaplandığı toplam (tasfiyedekiler hariç,
-  // tahvil dahil); Midas'ın gösterdiği toplam altında küçük yazılır. Uzun açıklamalar "ⓘ ayrıntı"da.
-  const showCalc = hasMidasTotal && (frozenValue > 0.5 || bondsNow > 0);
-  const heroDetails = hasMidasTotal ? h('details', {
-    class: 'hero-more', open: heroDetailsOpen || null,
-    ontoggle: (event) => { heroDetailsOpen = event.currentTarget.open; },
-  },
-  h('summary', {}, `ⓘ ayrıntı${dailyIncompleteHint || midasTotalPartial ? ' · bazı değerler kısmi' : ''}`),
-  h('p', {}, totalValueSub),
-  showCalc ? h('p', {}, `Getiri ve kazanç ${tl(portfolioTotal)} üzerinden hesaplanır`
-    + `${frozenValue > 0.5 ? ' (tasfiyedekiler hariç' : ' ('}${bondsNow > 0 ? `${frozenValue > 0.5 ? ', ' : ''}bankadaki tahvil dahil` : ''}).`) : null,
-  h('p', {}, `Günlük kazanç: ${dailyHint}`),
-  moneyWeighted ? h('p', {}, `Para ağırlıklı getiri (XIRR): ilk kayıttan (${fmtDate(real.startDate)}) bugüne, ne zaman ne kadar para `
-    + `eklediğin de hesaba girer; yıllık karşılığı ${pctSigned(moneyWeighted.annual)}. Gerçek getiri ise zaman ağırlıklıdır, `
-    + 'para eklemen ya da çekmen onu değiştirmez.') : null) : null;
-  root.append(h('section', { class: 'hero' },
-    h('div', {},
-      h('span', { class: 'hero-eyebrow' }, `PORTFÖY ÖZETİ${snapshotTime ? ` · MİDAS ${snapshotTime}` : ''}`),
-      h('h2', {}, showCalc ? tl(portfolioTotal) : totalValueText),
-      showCalc
-        ? h('p', { class: 'hero-sub' }, [`Midas toplamı ${totalValueText}`,
-          frozenValue > 0.5 ? `tasfiyede ${tl(frozenValue)} hariç` : '', bondsNow > 0 ? `tahvil ${tl(bondsNow)} dahil` : '']
-          .filter(Boolean).join(' · '))
-        : !hasMidasTotal ? h('p', {}, totalValueSub) : null),
-    h('div', { class: 'hero-figures' },
-      heroGainBox(),
-      heroRealBox(),
-      h('div', { title: 'Para ağırlıklı getiri (XIRR): para eklediğin ya da çektiğin zamanlar da hesaba girer' },
-        h('span', {}, 'Para ağırlıklı getiri'),
-        h('strong', { class: heroTrend(moneyWeighted?.period) }, moneyWeighted ? pctSigned(moneyWeighted.period) : '—'),
-        h('em', {}, ...(moneyWeighted
-          ? twoNotes(`${short(real.startDate)} – bugün · XIRR${moneyWeighted.days >= 365 ? ` · yıllık ${pctSigned(moneyWeighted.annual)}` : ''}`,
-            `${short(real.startDate).replace(/^0/, '')}’den beri`)
-          : ['ikinci kayıt gününden itibaren']))),
-      h('div', {},
-        h('span', {}, 'Stopaj (tahmini)'),
-        h('strong', {}, tl(stopajEstimate)),
-        h('em', {}, 'satışta fon kârından')),
-      hasMidasTotal ? null : h('p', { class: 'hero-note' }, dailyHint)),
-    heroDetails));
+  // Kurumsal özet bandı (panel-hero.js).
+  const { node: heroNode, dailyAmount, totalGain } = heroSection({
+    totals, real, hasMidasTotal, hasMidasImportState, midasTotalPartial, midasSnapshotComplete,
+    midasPortfolioTotal, stockMidasTotal, stockAccount, stockPositionsCaptured, cryptoTotal,
+    frozenValue, frozenRows, bondsNow, portfolioTotal, snapshotTime, stopajEstimate, siteDailyChange,
+    siteDailyPct, dailyRows, dailyLastSessionNote, dailyCryptoScope, usdCashDaily, dailyIncompleteHint,
+  });
+  root.append(heroNode);
 
   // Veri kontrolü: rakamlar kendi içinde ve kaynaklarla tutarlı mı? Sonuç Ayarlar'da gösterilir
   // (↻ Yenile ile tekrar çalışır).
@@ -743,26 +414,7 @@ export function renderPanel(ctx) {
     });
   }
 
-  const stopajContent = stopajRows.length
-    ? h('div', { class: 'fund-tiles' }, stopajRows.map((row) => {
-      const parts = fundParts(row.code);
-      return tile({
-        code: row.code, top: parts.issuer || 'Fon', name: parts.name,
-        figs: [
-          { label: 'Fon kârı', value: tl(row.profit) },
-          { label: 'Oran', value: pct(row.rate * 100, 1) },
-          { label: 'Stopaj', value: tl(row.amount) },
-        ],
-        foot: [row.reason],
-      });
-    }))
-    : h('p', { class: 'dim', style: 'margin:0' },
-      'Vergili fonlarda kâr oluştuğunda tahmini stopaj burada gösterilir.');
-  const stopajSection = toneCard({
-    tone: 'violet', icon: '%', title: 'Stopaj Kesintileri',
-    sub: 'Hisse yoğun fonlar %0, ≥%51 BIST hisseli fonlar 1 yıl sonra %0, diğerleri %17,5 · portföy değerini etkilemez',
-    figure: tl(stopajEstimate), figureSub: 'tahmini toplam',
-  }, stopajContent);
+  const stopajSection = stopajCard(stopajRows, stopajEstimate);
 
   if (txs.length >= 5 && daysSinceBackup() === null) {
     root.append(h('div', { class: 'notice' },
@@ -842,34 +494,8 @@ export function renderPanel(ctx) {
       table.element));
   }
 
-  // Bankadan alınan tahvil/eurobond: değeri iki ödeme arasında sabit; kâr kupon ve vade günü yazılır (bonds.js).
-  {
-    const today = todayInIstanbul();
-    const held = bonds().filter((bond) => isNum(bondValueTRY(bond, today)) && bondValueTRY(bond, today) > 0);
-    if (held.length) {
-      const rows = held.map((bond) => {
-        const value = bondValueTRY(bond, today);
-        const next = bondCashflows(bond).find((flow) => flow.date > today);
-        const rate = bondYield(bond);
-        return h('tr', {},
-          h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
-            h('div', { class: 'dim', style: 'font-size:.75rem' }, `${bond.kind === 'eurobond' ? 'Eurobond' : 'Tahvil'} · vade ${fmtDate(bond.maturity)}`)),
-          h('td', {}, tl(value)),
-          h('td', {}, isNum(rate) ? pct(rate * 100, 1) : '—'),
-          h('td', {}, next ? fmtDate(next.date) : '—'));
-      });
-      root.append(toneCard({
-        tone: 'teal', icon: '%', title: 'Tahvil / Eurobond',
-        sub: 'bankadan · alış değeriyle; kâr kupon ve vade günü yazılır',
-        figure: tl(bondsNow),
-        figureSub: portfolioTotal > 0 ? `portföyün ${pct(bondsNow / portfolioTotal * 100, 1)}` : `${held.length} tahvil`,
-        collapsible: 'panel-tahvil',
-      }, h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Tahvil'), h('th', {}, 'Değer'),
-          h('th', {}, 'Yıllık getiri'), h('th', {}, 'Sonraki ödeme'))),
-        h('tbody', {}, rows)))));
-    }
-  }
+  const bondCard = bondHoldingsCard({ bondsNow, portfolioTotal });
+  if (bondCard) root.append(bondCard);
 
   /* --------------------------------------------------------------- nakit akışı */
 

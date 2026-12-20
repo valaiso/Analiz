@@ -1,12 +1,13 @@
 /* Panelin kendi başına çizilen bölümleri: portföy değeri grafiği (ve kayıtlı günler), para giriş−çıkış,
-   gerçekleşen kâr/zarar ve fazla satış uyarısı. renderPanel bunları hesapladığı değerlerle çağırır. */
+   gerçekleşen kâr/zarar, fazla satış uyarısı ve bankadaki tahviller. renderPanel bunları hesapladığı
+   değerlerle çağırır. */
 
-import { h, tl, tlSigned, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate, toast, confirmDialog } from '../util.js';
+import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate, toast, confirmDialog } from '../util.js';
 import { lineChart, barChart } from '../charts.js';
 import { sliceLastDays } from '../portfolio.js';
-import { transactions, valueHistory, setPortfolioValue, removePortfolioValue, trackingStart, removeTransaction } from '../store.js';
+import { transactions, valueHistory, setPortfolioValue, removePortfolioValue, trackingStart, removeTransaction, bonds } from '../store.js';
 import { toneCard, rangeSelector, RANGES } from './common.js';
-import { portfolioHistory, portfolioFlows } from '../bonds.js';
+import { portfolioHistory, portfolioFlows, bondValueTRY, bondYield, bondCashflows } from '../bonds.js';
 
 // Portföy grafiğinin seçimleri: site dakikada bir yeniden çizilince başa dönmesin.
 // Site açılınca son 1 hafta gösterilir; seçilen aralık oturum boyunca korunur.
@@ -318,4 +319,32 @@ export function oversoldNotice({ analysis, ctx }) {
     ...oversold.map((holding) => h('details', { style: 'margin-top:8px' },
       h('summary', { style: 'cursor:pointer;font-weight:600' }, `${holding.code} işlemleri`),
       tradeTable(holding.code))));
+}
+
+/** Bankadan alınan tahvil/eurobond kartı (yoksa null): değeri iki ödeme arasında sabit; kâr kupon ve vade günü yazılır (bonds.js). */
+export function bondHoldingsCard({ bondsNow, portfolioTotal }) {
+  const today = todayInIstanbul();
+  const held = bonds().filter((bond) => isNum(bondValueTRY(bond, today)) && bondValueTRY(bond, today) > 0);
+  if (!held.length) return null;
+  const rows = held.map((bond) => {
+    const value = bondValueTRY(bond, today);
+    const next = bondCashflows(bond).find((flow) => flow.date > today);
+    const rate = bondYield(bond);
+    return h('tr', {},
+      h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, bond.isin),
+        h('div', { class: 'dim', style: 'font-size:.75rem' }, `${bond.kind === 'eurobond' ? 'Eurobond' : 'Tahvil'} · vade ${fmtDate(bond.maturity)}`)),
+      h('td', {}, tl(value)),
+      h('td', {}, isNum(rate) ? pct(rate * 100, 1) : '—'),
+      h('td', {}, next ? fmtDate(next.date) : '—'));
+  });
+  return toneCard({
+    tone: 'teal', icon: '%', title: 'Tahvil / Eurobond',
+    sub: 'bankadan · alış değeriyle; kâr kupon ve vade günü yazılır',
+    figure: tl(bondsNow),
+    figureSub: portfolioTotal > 0 ? `portföyün ${pct(bondsNow / portfolioTotal * 100, 1)}` : `${held.length} tahvil`,
+    collapsible: 'panel-tahvil',
+  }, h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Tahvil'), h('th', {}, 'Değer'),
+      h('th', {}, 'Yıllık getiri'), h('th', {}, 'Sonraki ödeme'))),
+    h('tbody', {}, rows))));
 }

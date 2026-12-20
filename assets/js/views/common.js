@@ -242,3 +242,32 @@ export function sortableTable({ columns, rows, initialSort, rowKey, onRowClick }
   renderBody();
   return { element: h('div', { class: 'table-wrap' }, table), refresh: renderBody };
 }
+
+/** Sayfalı tablo: sayfa başına 10 satır, altta aralık ve Önceki / Sonraki düğmeleri. */
+export function paginatedRows(items, renderTable, itemLabel = 'işlem') {
+  const pageSize = 10;
+  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  let page = 0;
+  const content = h('div', { class: 'stack', style: 'gap:10px' });
+  const render = () => {
+    page = Math.max(0, Math.min(page, pageCount - 1));
+    const start = page * pageSize;
+    const visible = items.slice(start, start + pageSize);
+    const range = items.length ? `${start + 1}–${start + visible.length} / ${items.length} ${itemLabel}` : `0 ${itemLabel}`;
+    const controls = h('div', { class: 'pagination' },
+      h('span', { class: 'dim', text: range }),
+      pageCount > 1 ? h('div', { class: 'pagination-controls' },
+        h('button', {
+          class: 'btn btn-sm', type: 'button', disabled: page === 0,
+          'aria-label': 'Önceki sayfa', onclick: () => { page -= 1; render(); },
+        }, '‹ Önceki'),
+        h('span', { class: 'dim', 'aria-live': 'polite' }, `Sayfa ${page + 1} / ${pageCount}`),
+        h('button', {
+          class: 'btn btn-sm', type: 'button', disabled: page >= pageCount - 1,
+          'aria-label': 'Sonraki sayfa', onclick: () => { page += 1; render(); },
+        }, 'Sonraki ›')) : null);
+    content.replaceChildren(renderTable(visible), controls);
+  };
+  render();
+  return content;
+}

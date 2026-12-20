@@ -6,11 +6,12 @@
 import { stampChanges, mergeStates, recomputeDetectedAmounts, withBaseAmounts } from './sync-merge.js';
 import { tradingDateFor, createValueRecords } from './store-values.js';
 import { createFlowRecords } from './store-flows.js';
+import { createMidasSnapshot } from './store-midas.js';
+import { createTrackingRecords } from './store-tracking.js';
 
 const KEY = 'tefas-portfoy-v1';
 // Midas'tan içe aktarılan işlemler yerel kalır; hesaba yalnızca sade kopyaları (midasTxCloud) yazılır.
 const MIDAS_KEY = 'tefas-midas-import-v1';
-const MIDAS_SNAPSHOT_KEY = 'tefas-midas-account-snapshot-v1';
 const GENERIC_CRYPTO_CODES = new Set(['KRIPTO', 'CRYPTO', 'COIN', 'COINS']);
 const listeners = new Set();
 
@@ -72,8 +73,12 @@ let state = load();
 // Son kaydedilen (ya da buluttan alınan) durum: bir sonraki kayıtta neyin değiştiği buna göre bulunur.
 let synced = cloneState(state);
 let midasTx = loadMidasTransactions();
-let midasSnapshot = loadMidasSnapshot();
-if (midasSnapshot && !state.midasPositionsCloud) syncMidasPositionsToCloud();
+// Midas hesap fotoğrafı ve canlı fiyatlar store-midas.js'te; bu cihazın durumuyla kurulur.
+const {
+  getMidasAccountSnapshot, saveMidasAccountSnapshot, ensureMidasPositionsSynced, saveMidasLiveQuotes,
+  adoptCloudMidasSnapshot, adoptCloudLiveQuotes, dropStaleQuotes,
+} = createMidasSnapshot({ get state() { return state; }, persist, GENERIC_CRYPTO_CODES });
+export { getMidasAccountSnapshot, saveMidasAccountSnapshot, ensureMidasPositionsSynced, saveMidasLiveQuotes };
 
 function loadMidasTransactions() {
   try {
@@ -83,208 +88,6 @@ function loadMidasTransactions() {
   } catch {
     return [];
   }
-}
-
-function loadMidasSnapshot() {
-  try {
-    const value = JSON.parse(localStorage.getItem(MIDAS_SNAPSHOT_KEY));
-    if (!value || typeof value !== 'object') return null;
-    const originalCryptoPositions = Array.isArray(value.cryptoPositions) ? value.cryptoPositions : [];
-    const cryptoPositions = Array.isArray(value.cryptoPositions)
-      ? originalCryptoPositions.filter((position) => !GENERIC_CRYPTO_CODES.has(
-        String(position?.code || '').toLocaleUpperCase('en-US')))
-      : value.cryptoPositions;
-    if (Array.isArray(value.cryptoPositions) && cryptoPositions.length !== originalCryptoPositions.length) {
-      const removedPlaceholder = cryptoPositions.length !== originalCryptoPositions.length;
-      const cleaned = { ...value, cryptoPositions,
-        ...(removedPlaceholder ? { cryptoSummary: null, cryptoSummarySource: null, cryptoSummaryCapturedAt: null } : {}) };
-      try { localStorage.setItem(MIDAS_SNAPSHOT_KEY, JSON.stringify(cleaned)); } catch { /* Bellekteki temiz kayıt yeterli. */ }
-      return cleaned;
-    }
-    return value;
-  } catch {
-    return null;
-  }
-}
-
-export const getMidasAccountSnapshot = () => midasSnapshot;
-
-export function saveMidasAccountSnapshot(snapshot) {
-  if (!snapshot || typeof snapshot !== 'object') return;
-  const hasStockUpdate = ['summary', 'positions', 'positionsCaptured']
-    .some((key) => Object.prototype.hasOwnProperty.call(snapshot, key));
-  const hasCryptoUpdate = ['cryptoSummary', 'cryptoPositions', 'cryptoPositionsCaptured']
-    .some((key) => Object.prototype.hasOwnProperty.call(snapshot, key));
-  const capturedAt = snapshot.capturedAt || new Date().toISOString();
-  const stockCaptured = snapshot.positionsCaptured === true
-    && Array.isArray(snapshot.positions);
-  const cryptoCaptured = snapshot.cryptoPositionsCaptured === true
-    && Array.isArray(snapshot.cryptoPositions);
-  const validCryptoPositions = cryptoCaptured ? snapshot.cryptoPositions.filter((position) => !GENERIC_CRYPTO_CODES.has(
-    String(position?.code || '').toLocaleUpperCase('en-US'))) : [];
-  const removedGenericCrypto = cryptoCaptured && validCryptoPositions.length !== snapshot.cryptoPositions.length;
-  const prior = midasSnapshot || {};
-  midasSnapshot = { ...prior, capturedAt };
-  if (hasStockUpdate) {
-    const summaryValid = Number.isFinite(snapshot.summary?.totalValue) && snapshot.summary.totalValue >= 0;
-    if (stockCaptured) {
-      midasSnapshot = {
-        ...midasSnapshot,
-        summary: summaryValid ? snapshot.summary : null,
-        summarySource: summaryValid ? 'midas-visible-v1' : null,
-        summaryCapturedAt: summaryValid ? capturedAt : null,
-        positions: snapshot.positions,
-        positionsCaptured: true,
-        positionsSource: 'midas-visible-v1',
-        stockCapturedAt: capturedAt,
-        stockScanFailedAt: null,
-        positionsDiagnostic: null,
-      };
-    } else {
-      // An incomplete screen scan must not erase the last valid snapshot. Old
-      // snapshots without an authority marker are deliberately not trusted.
-      midasSnapshot = {
-        ...midasSnapshot,
-        summary: summaryValid ? snapshot.summary : prior.summary,
-        summarySource: summaryValid ? 'midas-visible-v1' : prior.summarySource,
-        summaryCapturedAt: summaryValid ? capturedAt : prior.summaryCapturedAt || null,
-        positions: prior.positionsSource === 'midas-visible-v1' ? prior.positions : [],
-        positionsCaptured: prior.positionsSource === 'midas-visible-v1' && prior.positionsCaptured === true,
-        positionsSource: prior.positionsSource === 'midas-visible-v1' ? prior.positionsSource : null,
-        stockCapturedAt: prior.stockCapturedAt || null,
-        stockScanFailedAt: capturedAt,
-        positionsDiagnostic: snapshot.positionsDiagnostic || prior.positionsDiagnostic || null,
-      };
-    }
-  }
-  if (hasCryptoUpdate) {
-    if (cryptoCaptured) {
-      midasSnapshot = {
-        ...midasSnapshot,
-        cryptoSummary: removedGenericCrypto ? null : snapshot.cryptoSummary || null,
-        cryptoSummarySource: !removedGenericCrypto && snapshot.cryptoSummary ? 'midas-visible-v1' : null,
-        cryptoSummaryCapturedAt: !removedGenericCrypto && snapshot.cryptoSummary ? capturedAt : null,
-        cryptoPositions: validCryptoPositions,
-        cryptoPositionsCaptured: true,
-        cryptoPositionsSource: 'midas-visible-v1',
-        cryptoCapturedAt: capturedAt,
-        cryptoScanFailedAt: null,
-        cryptoPositionsDiagnostic: null,
-      };
-    } else {
-      midasSnapshot = {
-        ...midasSnapshot,
-        cryptoSummary: prior.cryptoPositionsSource === 'midas-visible-v1' ? prior.cryptoSummary : null,
-        cryptoSummarySource: prior.cryptoPositionsSource === 'midas-visible-v1' ? prior.cryptoSummarySource : null,
-        cryptoSummaryCapturedAt: prior.cryptoSummaryCapturedAt || null,
-        cryptoPositions: prior.cryptoPositionsSource === 'midas-visible-v1' ? prior.cryptoPositions : [],
-        cryptoPositionsCaptured: prior.cryptoPositionsSource === 'midas-visible-v1' && prior.cryptoPositionsCaptured === true,
-        cryptoPositionsSource: prior.cryptoPositionsSource === 'midas-visible-v1' ? prior.cryptoPositionsSource : null,
-        cryptoCapturedAt: prior.cryptoCapturedAt || null,
-        cryptoScanFailedAt: capturedAt,
-        cryptoPositionsDiagnostic: snapshot.cryptoPositionsDiagnostic || prior.cryptoPositionsDiagnostic || null,
-      };
-    }
-  }
-  try {
-    localStorage.setItem(MIDAS_SNAPSHOT_KEY, JSON.stringify(midasSnapshot));
-  } catch (err) {
-    console.error('Midas pozisyon özeti bu tarayıcıya kaydedilemedi', err);
-  }
-  syncMidasPositionsToCloud();
-  persist();
-}
-
-/**
- * Bu tarayıcıdaki Midas pozisyonları hesaptaki kopyadan yeniyse (veya hesapta
- * hiç yoksa) hesaba yükler. Bulut durumu yüklendikten sonra çağrılır.
- */
-export function ensureMidasPositionsSynced() {
-  if (!midasSnapshot) return false;
-  const cloud = state.midasPositionsCloud;
-  const localStock = midasSnapshot.stockCapturedAt || '';
-  const localCrypto = midasSnapshot.cryptoCapturedAt || '';
-  const stale = !cloud || !state.midasSnapshotCloud
-    || localStock > (cloud.stockCapturedAt || '') || localCrypto > (cloud.cryptoCapturedAt || '');
-  if (!stale) return false;
-  syncMidasPositionsToCloud();
-  persist();
-  return true;
-}
-
-/**
- * Günlük bildirimi gönderen sunucu tarafı adetleri bilmeli: son Midas
- * pozisyonlarının sade kopyası hesaba eşitlenen duruma yazılır.
- */
-function syncMidasPositionsToCloud() {
-  if (!midasSnapshot) return;
-  const slim = (rows) => (Array.isArray(rows) ? rows : [])
-    .filter((row) => row?.code && row.units > 0)
-    .map((row) => ({ code: row.code, units: row.units, price: row.price ?? null, currency: row.currency || '' }));
-  state.midasPositionsCloud = {
-    positions: midasSnapshot.positionsSource === 'midas-visible-v1' ? slim(midasSnapshot.positions) : [],
-    cryptoPositions: midasSnapshot.cryptoPositionsSource === 'midas-visible-v1' ? slim(midasSnapshot.cryptoPositions) : [],
-    stockCapturedAt: midasSnapshot.stockCapturedAt || null,
-    cryptoCapturedAt: midasSnapshot.cryptoCapturedAt || null,
-  };
-  // Diğer cihazlar (telefon) Midas'ı okuyamaz: panelin kullandığı tam pozisyon
-  // tablosu hesaba yazılır. Canlı fiyatlar ve tarama tanıları her cihazda yerel kalır.
-  const { liveQuotes, liveQuotesCapturedAt, positionsDiagnostic, cryptoPositionsDiagnostic, ...portable } = midasSnapshot;
-  state.midasSnapshotCloud = portable;
-}
-
-const snapshotStamp = (snapshot) => [snapshot?.stockCapturedAt, snapshot?.cryptoCapturedAt, snapshot?.summaryCapturedAt]
-  .filter(Boolean).sort().at(-1) || '';
-
-/**
- * Hesaptaki Midas pozisyonları bu tarayıcıdakinden yeniyse (veya burada hiç
- * yoksa) yerel kopya olarak alınır. Böylece telefon, PC'de yapılan son Midas
- * taramasıyla aynı toplamı gösterir.
- */
-function adoptCloudMidasSnapshot() {
-  const cloud = state.midasSnapshotCloud;
-  if (!cloud || typeof cloud !== 'object') return false;
-  if (midasSnapshot && snapshotStamp(midasSnapshot) >= snapshotStamp(cloud)) return false;
-  midasSnapshot = { ...cloud, liveQuotes: midasSnapshot?.liveQuotes || {} };
-  try { localStorage.setItem(MIDAS_SNAPSHOT_KEY, JSON.stringify(midasSnapshot)); } catch { /* bellekteki kopya yeterli */ }
-  return true;
-}
-
-/** Store recent market quotes separately from the last Midas account snapshot. */
-export function saveMidasLiveQuotes(quotes) {
-  if (!midasSnapshot || !quotes || typeof quotes !== 'object') return false;
-  midasSnapshot = {
-    ...midasSnapshot,
-    liveQuotes: { ...(midasSnapshot.liveQuotes || {}), ...quotes },
-    liveQuotesCapturedAt: new Date().toISOString(),
-  };
-  try {
-    localStorage.setItem(MIDAS_SNAPSHOT_KEY, JSON.stringify(midasSnapshot));
-  } catch (err) {
-    console.error('Piyasa fiyatları bu tarayıcıya kaydedilemedi', err);
-  }
-  // Canlı fiyatlar yalnızca eklentili PC'de alınır; telefon da aynı değeri
-  // göstersin diye en fazla 5 dakikada bir hesaba yazılır.
-  const lastCloudQuotes = Date.parse(state.midasLiveQuotesCloud?.at || '') || 0;
-  if (Date.now() - lastCloudQuotes >= 5 * 60_000) {
-    state.midasLiveQuotesCloud = { at: midasSnapshot.liveQuotesCapturedAt, quotes: midasSnapshot.liveQuotes };
-    persist();
-  }
-  return true;
-}
-
-/** Hesaptaki canlı fiyatlardan bu cihazdakinden yeni olanları alır. */
-function adoptCloudLiveQuotes() {
-  const cloud = state.midasLiveQuotesCloud?.quotes;
-  if (!midasSnapshot || !cloud || typeof cloud !== 'object') return false;
-  const local = midasSnapshot.liveQuotes || {};
-  const newer = Object.entries(cloud).filter(([code, quote]) =>
-    Number(quote?.timestamp) > (Number(local[code]?.timestamp) || 0));
-  if (!newer.length) return false;
-  const at = [midasSnapshot.liveQuotesCapturedAt, state.midasLiveQuotesCloud?.at].filter(Boolean).sort().at(-1);
-  midasSnapshot = { ...midasSnapshot, liveQuotes: { ...local, ...Object.fromEntries(newer) }, liveQuotesCapturedAt: at };
-  try { localStorage.setItem(MIDAS_SNAPSHOT_KEY, JSON.stringify(midasSnapshot)); } catch { /* bellekteki kopya yeterli */ }
-  return true;
 }
 
 /**
@@ -382,7 +185,8 @@ export function pruneMidasHistory(activeCycleStarts = {}, closedCodes = [], sync
 }
 
 /* Toplam değer geçmişi store-values.js'te; para giriş/çıkışı, geç tarama düzeltmesi, tahvil ve
-   temettü kayıtları store-flows.js'te. Dosyanın sonunda bu durumla kurulup buradan dışa aktarılır. */
+   temettü kayıtları store-flows.js'te; takip başlangıcı fotoğrafı, gün başı adetleri, FIFO partileri ve
+   başlangıçtan beri defter store-tracking.js'te. Dosyanın sonunda bu durumla kurulup buradan dışa aktarılır. */
 
 
 /* -------------------------------------------------------------------- işlemler */
@@ -420,17 +224,7 @@ export function cleanupStoredData() {
   midasTx = withoutPhantomFills(midasTx);
   const phantomFills = before - midasTx.length;
   if (phantomFills) persistMidasTransactions();
-  let staleQuotes = 0;
-  if (midasSnapshot?.liveQuotes) {
-    const held = new Set([...(midasSnapshot.positions || []), ...(midasSnapshot.cryptoPositions || [])]
-      .map((row) => row?.code).filter(Boolean));
-    const quotes = Object.fromEntries(Object.entries(midasSnapshot.liveQuotes).filter(([code]) => held.has(code)));
-    staleQuotes = Object.keys(midasSnapshot.liveQuotes).length - Object.keys(quotes).length;
-    if (staleQuotes) {
-      midasSnapshot = { ...midasSnapshot, liveQuotes: quotes };
-      try { localStorage.setItem(MIDAS_SNAPSHOT_KEY, JSON.stringify(midasSnapshot)); } catch { /* bellekteki kopya yeterli */ }
-    }
-  }
+  const staleQuotes = dropStaleQuotes();
   return { phantomFills, staleQuotes };
 }
 
@@ -621,182 +415,6 @@ export const settings = () => state.settings;
 // K/Z, aylık akış, rapor, temettü, işlem listesi) göstermez. Eski işlemler yalnızca açık
 // pozisyonların maliyet hesabı için saklanır.
 export const trackingStart = () => state.settings?.trackingStart || null;
-// Takip başlangıcı günündeki pozisyon değerleri: kartlardaki "Toplam" K/Z bu değerlerden ölçülür.
-export const trackingBaseline = () => state.trackingBaseline || null;
-export function setTrackingBaseline(date, rows) {
-  if (!date || !rows || !Object.keys(rows).length) return false;
-  const current = state.trackingBaseline;
-  if (current?.date === date && JSON.stringify(current.rows) === JSON.stringify(rows)) return false;
-  // Gün içinde fiyat değiştikçe güncellenir; buluta en fazla 10 dakikada bir yazılır.
-  const last = Date.parse(current?.at || '') || 0;
-  state.trackingBaseline = { date, rows, at: new Date().toISOString() };
-  if (current?.date !== date || Date.now() - last >= 10 * 60_000) persist();
-  return true;
-}
-/**
- * Takip başlangıç değeri kartların başlangıç anıyla aynı olsun: başlangıç günü bittikten sonra
- * bir kez, o günün pozisyon değerleri + nakit başlangıç değeri yapılır. Böylece özet bandındaki
- * toplam kazanç, Fon/ETF/Kripto kartlarındaki "Toplam" kazançların toplamına eşit olur.
- */
-/** Başlangıç günü boyunca o anki nakit de başlangıç fotoğrafına yazılır. */
-export function setTrackingBaselineCash(cash) {
-  const base = state.trackingBaseline;
-  if (!base || base.date !== trackingStart() || !Number.isFinite(cash)) return;
-  if (Math.abs((base.cash ?? -1) - cash) < 0.01) return;
-  state.trackingBaseline = { ...base, cash: Math.round(cash * 100) / 100 };
-}
-
-export function alignTrackingStartValue(value) {
-  const base = state.trackingBaseline;
-  const start = trackingStart();
-  if (!base || !start || base.date !== start || base.alignedAt || !(value > 0)) return false;
-  state.valueHistory = { ...(state.valueHistory || {}), [start]: Math.round(value * 100) / 100 };
-  state.trackingBaseline = { ...base, alignedAt: new Date().toISOString(), startValue: Math.round(value * 100) / 100 };
-  persist();
-  return true;
-}
-
-/**
- * Günlük bildirimin (scripts/daily_push.py) paneldeki toplamı bulabilmesi için: TL nakit, dolar nakit
- * (adet) ve tahvillerin değer planı. Yalnızca değişince kaydedilir (hesaba eşitlenir).
- */
-export function setPushTotals(totals) {
-  if (!totals || JSON.stringify(state.pushTotals || null) === JSON.stringify(totals)) return;
-  state.pushTotals = totals;
-  persist();
-}
-
-// Midas toplamı − pozisyonlar = nakit. Tarama başına bir kez hesaplanıp sabitlenir; her açılışta
-// güncel kurla yeniden hesaplanınca birkaç TL oynuyor ve kazanç rakamlarını kaydırıyordu.
-export const scanCash = (key) => (key && state.midasScanCash?.key === key ? state.midasScanCash.cash : null);
-export function setScanCash(key, cash) {
-  if (!key || !Number.isFinite(cash)) return;
-  if (state.midasScanCash?.key === key) return;
-  state.midasScanCash = { key, cash: Math.round(cash * 100) / 100 };
-  persist();
-}
-/**
- * Gün başı pozisyonları: her günün son bilinen adetleri ve Midas toplam maliyetleri saklanır;
- * ertesi gün bunlar "açılış" olur. Gün içinde adet artmışsa yeni adetlerin günlük kazancı
- * dünkü kapanıştan değil gerçek alış maliyetinden (Midas maliyet artışı) hesaplanır.
- */
-export function recordDayPositions(today, rows, scanAt = null) {
-  if (!today || !rows || !Object.keys(rows).length) return;
-  const current = state.positionDays;
-  if (current?.date === today) {
-    const changed = Object.keys(rows).length !== Object.keys(current.rows || {}).length
-      || Object.entries(rows).some(([code, row]) => Math.abs((current.rows?.[code]?.units ?? -1) - row.units) > 1e-9)
-      || (scanAt || null) !== (current.scanAt || null);
-    state.positionDays = { date: today, rows, scanAt: scanAt || null };
-    if (changed) persist();
-    return;
-  }
-  if (current?.date && current.date < today) {
-    state.positionOpen = { date: today, from: current.date, rows: current.rows, scanAt: current.scanAt || null };
-  }
-  state.positionDays = { date: today, rows, scanAt: scanAt || null };
-  persist();
-}
-/** ISO zamanının İstanbul günü (YYYY-MM-DD). */
-const istanbulDay = (iso) => {
-  const time = Date.parse(iso || '');
-  return Number.isFinite(time) ? new Date(time + 3 * 3600000).toISOString().slice(0, 10) : null;
-};
-export function dayOpeningRows(today, previousTradingDay) {
-  if (state.positionOpen?.date === today) {
-    // Gün başı adetleri önceki işlem gününden eski bir taramadan geliyorsa (örn. 12 gün
-    // taranmadı) artan adetlerin bugün alındığı bilinemez; "bugün alındı" sayılmaz.
-    const scanDay = istanbulDay(state.positionOpen.scanAt);
-    if (scanDay && previousTradingDay && scanDay < previousTradingDay) return null;
-    return state.positionOpen.rows;
-  }
-  // İlk gün: önceki işlem gününün takip başlangıcı fotoğrafı açılış sayılır.
-  const base = state.trackingBaseline;
-  if (base?.date && base.date === previousTradingDay && !(state.positionDays?.date && state.positionDays.date < today)) return base.rows;
-  return null;
-}
-// FIFO alış partileri (stopaj için): Midas işlem geçmişi yalnızca PC'de olduğu için
-// PC'nin çıkardığı partiler hesaba yazılır; telefon aynı partilerle hesaplar.
-export const fifoLotsCloud = () => state.fifoLotsCloud?.funds || null;
-export function syncFifoLots(funds) {
-  const current = state.fifoLotsCloud?.funds;
-  if (current && JSON.stringify(current) === JSON.stringify(funds)) return false;
-  state.fifoLotsCloud = { funds, at: new Date().toISOString() };
-  persist();
-  return true;
-}
-
-// Başlangıçtan beri maliyet defteri: kartlar ve satışların kârı aynı başlangıç değerinden
-// ölçülür. Midas işlemleri yalnızca PC'de olduğu için PC hesaplar ve hesaba yazar.
-export const sinceStartLedger = () => state.sinceStartLedgerCloud || null;
-export function syncSinceStartLedger(ledger) {
-  const slim = JSON.stringify(ledger);
-  if (state.sinceStartLedgerCloud && JSON.stringify({ ...state.sinceStartLedgerCloud, at: undefined }) === JSON.stringify({ ...ledger, at: undefined })) return false;
-  state.sinceStartLedgerCloud = { ...JSON.parse(slim), at: new Date().toISOString() };
-  persist();
-  return true;
-}
-/**
- * Sunucunun kaydettiği günlük değerlerden yalnızca EKSİK günleri doldurur (bugün hariç;
- * cihazın kaydettiği değerlerin üzerine yazmaz). Doldurulan gün sayısını döndürür.
- */
-/**
- * Tasfiyedeki fonlar hesaplardan çıkarıldı: daha önce kaydedilmiş günlük değerler, takip başlangıç
- * değeri ve aylık fotoğraflar bir kez (bütün cihazlarda aynı) bu fonların değeri kadar düşürülür.
- * amount: bu fonların takip başlangıcındaki değeri (adet × birim fiyat; tasfiyede sabit).
- */
-export function excludeFrozenFromRecords(codes, amount, today) {
-  if (state.frozenExcluded || !(amount > 0) || !Array.isArray(codes) || !codes.length) return false;
-  const round = (value) => Math.round(value * 100) / 100;
-  // Geri dönülebilsin diye dönüşümden önceki değerler saklanır.
-  const before = { valueHistory: { ...(state.valueHistory || {}) }, startValue: state.trackingBaseline?.startValue ?? null };
-  const history = { ...(state.valueHistory || {}) };
-  for (const [date, value] of Object.entries(history)) {
-    if (value > amount) history[date] = round(value - amount);
-  }
-  state.valueHistory = history;
-  if (state.trackingBaseline && state.trackingBaseline.startValue > amount) {
-    state.trackingBaseline = { ...state.trackingBaseline, startValue: round(state.trackingBaseline.startValue - amount) };
-  }
-  const snapshots = { ...(state.monthlySnapshots || {}) };
-  for (const [month, snap] of Object.entries(snapshots)) {
-    if (!snap || snap.frozenCodes) continue;
-    const frozenRows = (snap.rows || []).filter((row) => row.frozen || codes.includes(row.code));
-    const frozenValue = frozenRows.reduce((sum, row) => sum + (Number(row.value) || 0), 0);
-    snapshots[month] = {
-      ...snap,
-      total: round((Number(snap.total) || 0) - frozenValue),
-      frozenValue: round(frozenValue),
-      frozenCodes: frozenRows.map((row) => row.code),
-      rows: (snap.rows || []).filter((row) => !frozenRows.includes(row)),
-    };
-  }
-  state.monthlySnapshots = snapshots;
-  // Sunucunun bu tarihten önce kaydettiği değerler tasfiyedekileri içerir; doldururken düşülür.
-  state.frozenExcluded = { at: today, amount: round(amount), codes: [...codes], before };
-  persist();
-  return true;
-}
-
-export function fillValueGaps(rows, today) {
-  const history = { ...(state.valueHistory || {}) };
-  let added = 0;
-  for (const row of rows || []) {
-    const date = String(row?.date || '').slice(0, 10);
-    let value = Math.round(Number(row?.value) * 100) / 100;
-    // Tasfiyedekilerin çıkarıldığı günden önceki sunucu kayıtları onları içerir.
-    if (state.frozenExcluded && date < state.frozenExcluded.at) value = Math.round((value - state.frozenExcluded.amount) * 100) / 100;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(value > 0) || date >= today || history[date] > 0) continue;
-    if (!afterTrackingStart(date)) continue;
-    history[date] = value;
-    added += 1;
-  }
-  if (added) {
-    state.valueHistory = history;
-    persist();
-  }
-  return added;
-}
 export const afterTrackingStart = (date) => { const start = trackingStart(); return !start || String(date || '') >= start; };
 
 export function setSetting(key, value) {
@@ -891,11 +509,17 @@ export function resetAll() {
 
 /* -------------------------------------------- değer geçmişi ve para hareketleri */
 
-// store-values.js ve store-flows.js fonksiyonları bu dosyanın durumuyla kurulur: testlerde her cihazın
-// (store.js'in ayrı kopyası) kendi durumu olur. Getter, içe aktarma/sıfırlamadan sonraki yeni durumu verir.
+/** ISO zamanının İstanbul günü (YYYY-MM-DD). */
+const istanbulDay = (iso) => {
+  const time = Date.parse(iso || '');
+  return Number.isFinite(time) ? new Date(time + 3 * 3600000).toISOString().slice(0, 10) : null;
+};
+
+// store-values.js, store-flows.js ve store-tracking.js fonksiyonları bu dosyanın durumuyla kurulur: testlerde
+// her cihazın (store.js'in ayrı kopyası) kendi durumu olur. Getter, içe aktarma/sıfırlamadan sonraki yeni durumu verir.
 const records = {
   get state() { return state; },
-  persist, afterTrackingStart, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES,
+  persist, trackingStart, afterTrackingStart, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES,
 };
 const {
   valueHistory, recordPortfolioValue, settleRecordedValues, monthlySnapshots, recordMonthlySnapshot,
@@ -907,6 +531,11 @@ const {
   addScanWindows, applyScanCorrections, removeCashflow, addManualCashflow, manualCashflowsBetween,
   bonds, addBond, updateBond, removeBond, dividends, addDividend, removeDividend, dividendsBetween,
 } = createFlowRecords(records);
+const {
+  trackingBaseline, setTrackingBaseline, setTrackingBaselineCash, alignTrackingStartValue, setPushTotals,
+  scanCash, setScanCash, recordDayPositions, dayOpeningRows, fifoLotsCloud, syncFifoLots, sinceStartLedger,
+  syncSinceStartLedger, excludeFrozenFromRecords, fillValueGaps,
+} = createTrackingRecords(records);
 export {
   tradingDateFor, valueHistory, recordPortfolioValue, settleRecordedValues, monthlySnapshots,
   recordMonthlySnapshot, setPortfolioValue, removePortfolioValue, cashflows, midasBaselineState,
@@ -914,4 +543,7 @@ export {
   revisePendingCashflow, rejectPendingCashflow, scanRebuild, recordScanTrades, addScanWindows,
   applyScanCorrections, removeCashflow, addManualCashflow, manualCashflowsBetween, bonds, addBond,
   updateBond, removeBond, dividends, addDividend, removeDividend, dividendsBetween,
+  trackingBaseline, setTrackingBaseline, setTrackingBaselineCash, alignTrackingStartValue, setPushTotals,
+  scanCash, setScanCash, recordDayPositions, dayOpeningRows, fifoLotsCloud, syncFifoLots, sinceStartLedger,
+  syncSinceStartLedger, excludeFrozenFromRecords, fillValueGaps,
 };
