@@ -120,11 +120,15 @@ export function groupPL(rows) {
 /** Başlık için iki yeşil/kırmızı rozet: Günlük ve Toplam. */
 export function plBadge(rows) {
   const pl = groupPL(rows);
-  const badge = (label, amount, amountPct) => (isNum(amountPct)
-    ? h('span', { class: `pl-badge ${cls(amount)}` },
+  // Rozetler TL'dir: dolar varlıkta kur değişimi de içindedir (kartlar ise dolar bazında).
+  const usd = (rows || []).some((row) => !row.frozen && row.currency === 'USD' && isNum(row.totalPLTRY));
+  const badge = (label, amount, amountPct, title = null) => (isNum(amountPct)
+    ? h('span', { class: `pl-badge ${cls(amount)}`, title },
       h('small', {}, label), `${amount >= 0 ? '▲' : '▼'} ${tlSigned(amount)} · ${pctSigned(amountPct)}`)
     : null);
-  const badges = [badge('Günlük', pl.daily, pl.dailyPct), badge('Toplam', pl.total, pl.totalPct)].filter(Boolean);
+  const badges = [badge('Günlük', pl.daily, pl.dailyPct),
+    usd ? badge('Toplam (kur dahil)', pl.total, pl.totalPct, 'TL tutar: dolar varlıklarda kur değişimi dahil. Kutucuklardaki K/Z dolar bazındadır.')
+      : badge('Toplam', pl.total, pl.totalPct)].filter(Boolean);
   return badges.length ? h('span', { class: 'pl-badges' }, badges) : null;
 }
 

@@ -4,6 +4,7 @@
 
 import { DB, cachedHistory, exactPriceAtIndex, indexForDate, lastIndex, usdTryAtIndex } from './data.js';
 import { isTurkishMarketClosed } from './holidays.js';
+import { needsIntradayQuote } from './market-metrics.js';
 
 /** TEFAS'ta fiyatlanan fon mu? (yatırım, emeklilik ve borsa yatırım fonları; hisse ve ABD ETF'i değil) */
 export const isTefasFund = (row) => ['YAT', 'EMK', 'BYF'].includes(
@@ -74,11 +75,13 @@ export function runDataChecks(input) {
   for (const row of live) {
     if (row.frozen || row.midasCryptoSnapshot || !(row.midasPrice > 0) || scanIndex < 0) continue;
     const hist = cachedHistory(row.code);
-    if (row.currency === 'USD') {
-      // ABD fiyatı: tarama günü ya da bir önceki işlem gününün kapanışına göre ±%4
+    if (row.currency === 'USD' || needsIntradayQuote(row)) {
+      // Borsada işlem gören (ABD ETF'i, BIST hissesi): tarama seans içinde yapılmış olabilir; fiyat
+      // tarama günü ya da bir önceki işlem gününün kapanışına göre ±%4 içinde olmalı.
       const closes = [exactPriceAtIndex(hist, scanIndex), exactPriceAtIndex(hist, scanIndex - 1), row.price].filter((p) => p > 0);
       if (closes.length && !closes.some((p) => Math.abs(p / row.midasPrice - 1) <= 0.04)) {
-        priceIssues.push(`${row.code}: Midas $${row.midasPrice}, site $${closes[0].toFixed(2)}`);
+        const sign = row.currency === 'USD' ? '$' : '₺';
+        priceIssues.push(`${row.code}: Midas ${sign}${row.midasPrice}, site ${sign}${closes[0].toFixed(2)}`);
       }
     } else {
       const exact = exactPriceAtIndex(hist, scanIndex);

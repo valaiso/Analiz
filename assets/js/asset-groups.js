@@ -497,15 +497,21 @@ export function currentMidasCryptoPositions() {
       ? liveQuotePreviousTRY : historyPreviousUnitTRY;
     const calculatedDailyPLTRY = units && Number.isFinite(currentUnitTRY) && Number.isFinite(previousUnitTRY)
       ? units * (currentUnitTRY - previousUnitTRY) : null;
-    const calculatedDailyPLNative = units && price && Number.isFinite(currentUnitTRY)
-      && Number.isFinite(previousUnitTRY) && Number.isFinite(currentFx)
-      ? units * (price - previousUnitTRY / currentFx)
+    // Önceki kapanış varlığın kendi para birimiyle (o günün kuruyla): kartın günlük tutarı ve yüzdesi
+    // fiyat farkıdır; dolar varlıkta kur değişimi yalnızca TL tutarına girer.
+    const previousSnapshotFx = Number.isFinite(liveQuotePreviousTRY)
+      ? currencyFxToTRY(row.code, snapshotCurrency, liveQuotePreviousIndex) : referenceFx;
+    const previousNative = Number.isFinite(previousUnitTRY) && Number.isFinite(previousSnapshotFx) && previousSnapshotFx > 0
+      ? previousUnitTRY / previousSnapshotFx : null;
+    const calculatedDailyPLNative = units && price && Number.isFinite(currentUnitTRY) && Number.isFinite(previousNative)
+      ? units * (price - previousNative)
       : units && price && Number.isFinite(currentUnitTRY) && Number.isFinite(referencePriceInSnapshotCurrency)
         ? units * (price - referencePriceInSnapshotCurrency) : null;
     const dailyPLNative = calculatedDailyPLNative;
     const dailyPLTRY = calculatedDailyPLTRY;
-    const dailyPct = Number.isFinite(previousUnitTRY) && previousUnitTRY > 0 && Number.isFinite(currentUnitTRY)
-      ? (currentUnitTRY / previousUnitTRY - 1) * 100 : null;
+    const dailyPct = Number.isFinite(currentUnitTRY) && price && previousNative > 0 ? (price / previousNative - 1) * 100
+      : Number.isFinite(previousUnitTRY) && previousUnitTRY > 0 && Number.isFinite(currentUnitTRY)
+        ? (currentUnitTRY / previousUnitTRY - 1) * 100 : null;
     const noDailyChange = NO_DAILY_CHANGE_CODES.has(row.code);
     return {
       ...row,
@@ -634,6 +640,18 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
       return groups;
     }, new Map()));
   const missingCodes = [];
+  // Varlığın kendi para birimiyle önceki kapanış ve önceki/bugünkü kur (site hesabından): dolar
+  // varlığın günlük K/Z'si ve yüzdesi dolar fiyat farkıyla ölçülür; TL tutarı kur değişimini de içerir.
+  const nativeRefs = (row) => {
+    const units = Number(row.units);
+    const price = Number(row.price);
+    if (!(units > 0) || !(price > 0) || !Number.isFinite(row.dailyPLNative)
+      || !Number.isFinite(row.dailyUnitPriceNowTRY) || !Number.isFinite(row.dailyUnitPricePrevTRY)) return null;
+    const prevNative = price - row.dailyPLNative / units;
+    const nowFx = row.dailyUnitPriceNowTRY / price;
+    const prevFx = prevNative > 0 ? row.dailyUnitPricePrevTRY / prevNative : null;
+    return prevNative > 0 && nowFx > 0 && prevFx > 0 ? { price, prevNative, nowFx, prevFx } : null;
+  };
   const adjustedRows = (positions || []).map((row) => {
     const fills = byCode.get(row.code) || [];
     byCode.delete(row.code);
@@ -657,11 +675,19 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
       const dailyPLTRY = open.units * (now - prev) + (newUnits * now - newCost);
       const openingValueTRY = open.units * prev + newCost;
       const fxNow = Number(row.price) > 0 ? now / Number(row.price) : 1;
+      // Aynı hesap varlığın para birimiyle: Midas maliyeti bugünkü, gün başı maliyeti önceki kurla.
+      const ref = nativeRefs(row);
+      const newCostNative = ref ? (row.marketValueTRY - purchasePL) / ref.nowFx - open.midasCost / ref.prevFx : null;
+      const nativeOk = ref && newCostNative > 0;
+      const dailyPLNative = nativeOk ? open.units * (ref.price - ref.prevNative) + (newUnits * ref.price - newCostNative)
+        : fxNow > 0 ? dailyPLTRY / fxNow : dailyPLTRY;
+      const openingValueNative = nativeOk ? open.units * ref.prevNative + newCostNative : null;
       return {
         ...row,
         dailyPLTRY,
-        dailyPLNative: fxNow > 0 ? dailyPLTRY / fxNow : dailyPLTRY,
-        dailyPct: openingValueTRY > 0 ? dailyPLTRY / openingValueTRY * 100 : null,
+        dailyPLNative,
+        dailyPct: nativeOk && openingValueNative > 0 ? dailyPLNative / openingValueNative * 100
+          : openingValueTRY > 0 ? dailyPLTRY / openingValueTRY * 100 : null,
         marketValuePrevTRY: openingValueTRY,
         dailyOpeningUnits: open.units,
         dailyBoughtToday: newUnits,
@@ -686,20 +712,31 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
     }
     let adjustmentTRY = 0;
     let validFills = true;
+    // Aynı düzeltme varlığın para birimiyle (işlem tutarı işlem gününün kuruyla çevrilir).
+    const ref = nativeRefs(row);
+    const rowCurrency = row.currency || DB.byCode.get(row.code)?.currency || 'TRY';
+    let adjustmentNative = ref ? 0 : null;
     for (const tx of fills) {
       const units = Number(tx.units);
       const price = Number(tx.price);
       if (!(units > 0) || !(price > 0)) { validFills = false; break; }
       const tradeIndex = Math.max(0, indexForDate(String(tx.date).slice(0, 10)));
-      const tradeFx = transactionFxToTRY(row.code, tx,
-        row.currency || DB.byCode.get(row.code)?.currency || 'TRY', tradeIndex,
-        previousUnitTRY, row.kind);
+      const tradeFx = transactionFxToTRY(row.code, tx, rowCurrency, tradeIndex, previousUnitTRY, row.kind);
       if (!Number.isFinite(tradeFx)) { validFills = false; break; }
       const tradeValueTRY = price * tradeFx;
       adjustmentTRY += tx.type === 'SAT'
         ? units * (tradeValueTRY - previousUnitTRY)
         : units * (previousUnitTRY - tradeValueTRY);
       adjustmentTRY -= (Number(tx.fee) || 0) * tradeFx;
+      if (adjustmentNative !== null) {
+        const nativeFx = currencyFxToTRY(row.code, rowCurrency, tradeIndex);
+        if (!(nativeFx > 0)) { adjustmentNative = null; continue; }
+        const tradeNative = tradeValueTRY / nativeFx;
+        adjustmentNative += tx.type === 'SAT'
+          ? units * (tradeNative - ref.prevNative)
+          : units * (ref.prevNative - tradeNative);
+        adjustmentNative -= (Number(tx.fee) || 0) * tradeFx / nativeFx;
+      }
     }
     if (!validFills) {
       missingCodes.push(`${row.code} (işlem fiyatı dönüştürülemedi)`);
@@ -710,11 +747,16 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
     const openingValueTRY = Math.max(0, openingUnits) * previousUnitTRY;
     const currentFx = Number.isFinite(currentUnitTRY) && Number(row.price) > 0
       ? currentUnitTRY / Number(row.price) : 1;
+    const nativeOk = ref && Number.isFinite(adjustmentNative);
+    const dailyPLNative = nativeOk ? currentUnits * (ref.price - ref.prevNative) + adjustmentNative
+      : currentFx > 0 ? dailyPLTRY / currentFx : dailyPLTRY;
+    const openingValueNative = nativeOk ? Math.max(0, openingUnits) * ref.prevNative : null;
     return {
       ...row,
       dailyPLTRY,
-      dailyPLNative: currentFx > 0 ? dailyPLTRY / currentFx : dailyPLTRY,
-      dailyPct: openingValueTRY > 0 ? dailyPLTRY / openingValueTRY * 100 : null,
+      dailyPLNative,
+      dailyPct: nativeOk && openingValueNative > 0 ? dailyPLNative / openingValueNative * 100
+        : openingValueTRY > 0 ? dailyPLTRY / openingValueTRY * 100 : null,
       marketValuePrevTRY: openingValueTRY,
       dailyOpeningUnits: Math.max(0, openingUnits),
       dailyTransactionsApplied: true,

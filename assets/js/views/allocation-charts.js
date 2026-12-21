@@ -89,7 +89,8 @@ function plColor(value, limit) {
 }
 
 /**
- * Alan haritası. rows: { code, kind, category, currency, marketValueTRY, dailyPct, totalPct, frozen }.
+ * Alan haritası. rows: { code, kind, category, currency, marketValueTRY, dailyPct, totalPct, totalPctNative, frozen }.
+ * Yüzdeler kutucuklardakiyle aynıdır: varlığın kendi para birimiyle (dolar varlıkta kur etkisi hariç).
  * Varlıklar sınıflara (Fon/ETF/...) göre bloklanır; blok içinde değere göre dizilir.
  * portfolioTotal: "portföyün %…" payları için portföy toplamı (nakit dahil); yoksa kutuların toplamı.
  */
@@ -129,7 +130,8 @@ export function treemapCard(rows, { portfolioTotal = null } = {}) {
     const height = Math.max(260, Math.min(460, Math.round(width * 0.52)));
     box.style.height = `${height}px`;
     const limit = mode === 'daily' ? 1 : 20;
-    const valueOf = (row) => (row.frozen ? null : mode === 'daily' ? row.dailyPct : row.totalPct);
+    const totalOf = (row) => row.totalPctNative ?? row.totalPct;
+    const valueOf = (row) => (row.frozen ? null : mode === 'daily' ? row.dailyPct : totalOf(row));
     const cells = [];
     for (const g of squarify(groupList.map((group) => ({ ...group })), 0, 0, width, height)) {
       const group = g.item;
@@ -153,7 +155,7 @@ export function treemapCard(rows, { portfolioTotal = null } = {}) {
         hoverable(cell, () => [
           row.code,
           `${tl(row.marketValueTRY)} · portföyün ${pct(row.marketValueTRY / total * 100, 1)}`,
-          row.frozen ? 'Temerrüt: fiyat sabit' : `Günlük ${isNum(row.dailyPct) ? pctSigned(row.dailyPct) : '—'} · Toplam ${isNum(row.totalPct) ? pctSigned(row.totalPct) : '—'}`,
+          row.frozen ? 'Temerrüt: fiyat sabit' : `Günlük ${isNum(row.dailyPct) ? pctSigned(row.dailyPct) : '—'} · Toplam ${isNum(totalOf(row)) ? pctSigned(totalOf(row)) : '—'}`,
         ]);
         cells.push(cell);
       }

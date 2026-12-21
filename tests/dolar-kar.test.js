@@ -95,3 +95,52 @@ test('Defter yeniden yazılınca taramadan önceki satışların kâr farkı son
   }), false);
   near(store.midasBaselineState().book.realized, -330, 1e-9);
 });
+
+// Bugünkü işlemler ve bugün alınan adetler: kartın günlük tutarı ve yüzdesi dolar fiyat farkıyla.
+const { applyDailyMarketTransactions } = await import('../assets/js/asset-groups.js');
+const usdRow = (units) => ({
+  code: 'ETFA', units, price: 102, currency: 'USD', kind: 'US_ETF',
+  // Site hesabı: dün kapanış 100 $ (kur 51,2), bugün 102 $ (kur 51,4).
+  dailyPLNative: units * (102 - 100), dailyUnitPriceNowTRY: 102 * 51.4, dailyUnitPricePrevTRY: 100 * 51.2,
+  marketValueTRY: units * 102 * 51.4,
+});
+
+test('Bugün işlem gören dolar varlığın günlük kârı dolar bazında; TL tutarı kur farkını içerir', () => {
+  const tx = { source: 'midas', date: '2026-12-18', code: 'ETFA', type: 'AL', units: 1, price: 101, currency: 'USD' };
+  const [row] = applyDailyMarketTransactions([usdRow(3)], [tx], '2026-12-18').rows;
+  // 2 eski adet 100 → 102 $, 1 yeni adet 101 → 102 $.
+  near(row.dailyPLNative, 2 * (102 - 100) + (102 - 101), 1e-9);
+  near(row.dailyPct, (2 * 2 + 1) / (2 * 100) * 100, 1e-9);
+  near(row.dailyPLTRY, 3 * (102 * 51.4 - 100 * 51.2) + (100 * 51.2 - 101 * 51.4), 1e-6);
+});
+
+test('Bugün alınan dolar adetleri (emir okunmadan): günlük kâr dolar alış maliyetinden', () => {
+  // Gün başı 2 adet (Midas maliyeti 2 × 95 $ dünkü kurla); bugün 1 adet 101 $'dan alındı.
+  const row = { ...usdRow(3), purchasePLTRY: 3 * 102 * 51.4 - (2 * 95 + 101) * 51.4 };
+  const [out] = applyDailyMarketTransactions([row], [], '2026-12-18', {
+    openingRows: { ETFA: { units: 2, midasCost: 2 * 95 * 51.2 } },
+  }).rows;
+  near(out.dailyPLNative, 2 * (102 - 100) + (102 - 101), 1e-9);
+  near(out.dailyPct, 5 / (2 * 100 + 101) * 100, 1e-9);
+});
+
+test('Seans içinde taranan BIST hissesi kapanıştan biraz farklıysa veri kontrolü uyarmaz; fon yine kuruşuna bakılır', async () => {
+  const { runDataChecks } = await import('../assets/js/verify.js');
+  const { loadHistories } = await import('../assets/js/data.js');
+  DB.byCode.set('HSSX', { code: 'HSSX', kind: 'HISSE', currency: 'TRY' });
+  DB.byCode.set('FNX', { code: 'FNX', kind: 'YAT', currency: 'TRY' });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    json: async () => (String(url).includes('HSSX') ? { i: 0, p: [100, 107.5, 108, 109.3] } : { i: 0, p: [5, 5.1, 5.2, 5.312] }),
+  });
+  try { await loadHistories(['HSSX', 'FNX']); } finally { globalThis.fetch = realFetch; }
+  const snapshot = { stockCapturedAt: '2026-12-18T13:33:00.000Z' };
+  const check = (rows) => runDataChecks({ snapshot, rows }).checks.find((c) => c.title === 'Fiyatlar Midas ile uyumlu');
+  // Hisse: tarama 16:33'te ₺109, kapanış ₺109,30.
+  assert.equal(check([{ code: 'HSSX', kind: 'HISSE', currency: 'TRY', units: 10, price: 109.3, midasPrice: 109 }]).status, 'ok');
+  // Fon: TEFAS fiyatı 5,312, Midas 5,30 (yarım kuruştan fazla fark).
+  const fund = check([{ code: 'FNX', kind: 'YAT', currency: 'TRY', units: 10, price: 5.312, midasPrice: 5.3 }]);
+  assert.equal(fund.status, 'warn');
+  assert.match(fund.detail, /FNX: Midas ₺5\.3, TEFAS ₺5\.312/);
+});
