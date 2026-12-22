@@ -32,7 +32,7 @@ olarak etiketlenir ve ekranda sağlayıcının tam adı kullanılır.
 7. Midas'ın **Kripto** görünümüne geçip Kripto **Pozisyonlar** ve **Emir geçmişi** tablolarını açın; Analiz'de **Kripto Emirlerini Oku** düğmesine basın. Kripto açık varlıkları yatırım hesabından ayrı kaydedilir. Emir çiftlerinde (ör. ETH/USDT) sembol, çiftin ilk varlığıdır; USDT/USDC tek başına açık pozisyon sayılmaz.
 8. Önizlemede emir sembolü, alış/satış, tarih, adet ve fiyatı kontrol edip içe aktarımı onaylayın.
 
-Güncel paket sürümü `0.32.0`'dır. Eklenti Analiz deposunun dışında, `C:\Users\EMİR\Desktop\midas-reader` klasöründe tutulur; GitHub Actions eklentiyi paketlemez. Kod değişince Chrome/Edge uzantılar sayfasında eklentinin **Yenile** düğmesine basın, ardından Midas ve Analiz sekmelerini yenileyin. Aktarım günlüğü okuyucu sürümünü de yazar.
+Güncel paket sürümü `0.32.1`'dır. Eklenti Analiz deposunun dışında, `C:\Users\EMİR\Desktop\midas-reader` klasöründe tutulur; GitHub Actions eklentiyi paketlemez. Kod değişince Chrome/Edge uzantılar sayfasında eklentinin **Yenile** düğmesine basın, ardından Midas ve Analiz sekmelerini yenileyin. Aktarım günlüğü okuyucu sürümünü de yazar.
 
 Eklenti Midas Atlas ve Analiz GitHub Pages adreslerinin yanı sıra Yahoo Finance ve
 TEFAS fiyat kaynaklarına erişim izni ister.
@@ -49,7 +49,9 @@ Midas'ın açık olan tablo aralığındaki tüm sayfalar taranır.
 Her sayfada görülen emir sayısı sayfa göstergesiyle ("51-100 / 201") karşılaştırılır; eksikse
 sayfa beklenip kaydırılarak yeniden okunur. Yine eksik kalan, durumu tanınmayan ya da satırı
 çıkarılamayan emirler yanıttaki `readReport` ile Analiz'e bildirilir.
-Midas birim fiyatı kuruşa yuvarladığı için tam fiyat, Toplam ÷ adet ile bulunur.
+Midas birim fiyatı kuruşa yuvarladığı için tam fiyat, Toplam ÷ adet ile bulunur; Toplam yalnızca
+adet × gösterilen fiyatla uyuşuyorsa kullanılır (`totalMatched`). Birkaç sütunu ya da birkaç emri
+saran kutular hücre veya satır sayılmaz. Aynı saniye, kod, yön ve adet tek emirdir.
 Yatırım ve kripto Pozisyonlar tablolarındaki sembol, adet, fiyat ve ortalama maliyet
 yerel portföyün açık pozisyon kaynağıdır. Midas tablosundaki fiyat, eski yerel fiyat
 geçmişiyle ezilmez. Yatırım hesabının toplamı ve kripto pozisyon değerleri ayrı okunur.

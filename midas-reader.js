@@ -671,6 +671,40 @@ function isCryptoHistoryHeading(heading) {
 }
 
 /**
+ * Kutu tek bir hücre değil de birkaç sütunun hücresini saran bir kutu mu? Böyle bir kutunun ortası, sağa yaslı
+ * kısa bir tutardan daha yakın düşünce "Toplam" yerine satırın tamamı okunuyordu (Aralık 2026).
+ */
+function wrapsColumns(node, box, headerItems) {
+  const middle = (item) => (item.box.left + item.box.right) / 2;
+  if (headerItems.filter((item) => middle(item) > box.left && middle(item) < box.right).length < 2) return false;
+  const columns = new Set();
+  for (const leaf of node.querySelectorAll('*')) {
+    if (leaf.children.length || !isVisible(leaf) || !textOf(leaf)) continue;
+    const rect = leaf.getBoundingClientRect();
+    const x = (rect.left + rect.right) / 2;
+    columns.add(headerItems.reduce((best, item) => (Math.abs(middle(item) - x) < Math.abs(middle(best) - x) ? item : best)).label);
+    if (columns.size > 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Kutu birden çok emri mi sarıyor (farklı yükseklikte iki tarih)? Böyle bir kutudan bir emrin yönü öbürünün tarihiyle
+ * birleşip olmayan bir emir çıkıyor; sayıyı doldurduğu için gerçekten okunamayan emir de fark edilmiyordu (Aralık 2026).
+ */
+function spansOrders(element) {
+  let first = null;
+  for (const leaf of element.querySelectorAll('*')) {
+    if (leaf.children.length || !DATE_WORDS.test(textOf(leaf)) || !isVisible(leaf)) continue;
+    const rect = leaf.getBoundingClientRect();
+    const y = (rect.top + rect.bottom) / 2;
+    if (first === null) first = y;
+    else if (Math.abs(y - first) > 10) return true;
+  }
+  return false;
+}
+
+/**
  * Ekranda görülen emrin izi: tarih, saat ve yön. Aynı satır iki yoldan okunsa da (satır kutusu, ekran konumu) tek
  * sayılır; aynı saniyede verilmiş iki emir ekrandaki yüksekliğiyle ayrılır. Göstergedeki satır sayısıyla karşılaştırılır.
  */
@@ -678,8 +712,10 @@ function noteOrder(scanStats, cells, columns, box) {
   if (!scanStats.pageOrders || !(box.height > 0) || box.height > 80) return;
   const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
   const date = clean(cells[columns.date]);
-  const base = [date.match(DATE_WORDS)?.[0].trim() || '', date.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '',
-    /satış|satım|sell/i.test(clean(cells[columns.side])) ? 'SAT' : 'AL'].join('|').toLocaleLowerCase('tr');
+  const day = date.match(DATE_WORDS)?.[0].trim() || '';
+  const time = date.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '';
+  const type = /satış|satım|sell/i.test(clean(cells[columns.side])) ? 'SAT' : 'AL';
+  const base = [day, time, type].join('|').toLocaleLowerCase('tr');
   const y = (box.top + box.bottom) / 2;
   const heights = scanStats.orderHeights.get(base) || [];
   let index = heights.findIndex((value) => Math.abs(value - y) <= 14);
@@ -687,8 +723,13 @@ function noteOrder(scanStats, cells, columns, box) {
   const mark = `${base}|${index}`;
   const units = clean(cells[columns.units]);
   const known = scanStats.pageOrders.get(mark);
-  if (!known) scanStats.pageOrders.set(mark, { status: clean(cells[columns.status]), units: /^[\d.,]+$/.test(units) ? units : '' });
-  else if (!known.units && /^[\d.,]+$/.test(units)) known.units = units;
+  if (!known) {
+    scanStats.pageOrders.set(mark, {
+      status: clean(cells[columns.status]), units: /^[\d.,]+$/.test(units) ? units : '',
+      date: [day, time].filter(Boolean).join(', '), time, type,
+    });
+  }
+  if (known && !known.units && /^[\d.,]+$/.test(units)) known.units = units;
 }
 
 /** Aynı izin iki farklı emri mi (aynı saniyede verilmiş, adedi başka)? Adet okunamadıysa aynı emir sayılır. */
@@ -758,10 +799,14 @@ async function readOrderPage(root, scanStats, cryptoOnly, previous = null) {
     return true;
   };
   const complete = () => orders.size > 0 && (expected === null || orders.size >= expected);
-  const startedAt = Date.now();
+  const openedAt = Date.now();
+  let startedAt = openedAt;
   for (;;) {
     const lastTry = Date.now() - startedAt >= patience;
+    const before = orders.size;
     if (readOnce(lastTry) && complete()) break;
+    // Satırlar hâlâ geliyorsa beklemeye devam edilir (sayfa başına en çok 20 sn).
+    if (orders.size > before && Date.now() - openedAt < 20_000) { startedAt = Date.now(); await waitForChange(250); continue; }
     if (lastTry || (expected === null && orders.size)) break;
     await waitForChange(250);
   }
@@ -806,8 +851,8 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
   const nodes = [...root.querySelectorAll('tr, [role="row"], [class*="row" i], [class*="order" i], [class*="item" i], li, article, a, button, div')]
     .filter((element) => element !== headerRow && isVisible(element))
     .map((element) => ({ element, text: textOf(element) }))
-    .filter(({ text }) => text.length > 0 && text.length < 360
-      && TRADE_WORDS.test(text) && DATE_WORDS.test(text))
+    .filter(({ element, text }) => text.length > 0 && text.length < 360
+      && TRADE_WORDS.test(text) && DATE_WORDS.test(text) && !spansOrders(element))
     .sort((a, b) => a.text.length - b.text.length);
   const uniqueRows = new Map();
   for (const { element } of nodes) {
@@ -821,6 +866,8 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
       const cellElements = directCellElements(container).filter(isVisible);
       if (cellElements.length < 4 || cellElements.length > 14) continue;
       const rawCells = cellElements.map(textOf);
+      if (rawCells.length !== headers.length
+        && cellElements.some((cell) => wrapsColumns(cell, cell.getBoundingClientRect(), headerItems))) continue;
       const aligned = rawCells.length === headers.length ? rawCells : headerItems.map(({ box }) => {
         const targetX = (box.left + box.right) / 2;
         const nearest = cellElements.reduce((best, candidate) => {
@@ -847,7 +894,8 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
       const tokens = [...element.querySelectorAll('*')].filter(isVisible)
         .map((node) => ({ node, text: textOf(node), box: node.getBoundingClientRect() }))
         .filter((item) => item.text && item.text.length <= 100 && item.box.height > 0
-          && Math.abs((item.box.top + item.box.bottom) / 2 - rowY) <= Math.max(18, rowBox.height / 2 + 8))
+          && Math.abs((item.box.top + item.box.bottom) / 2 - rowY) <= Math.max(18, rowBox.height / 2 + 8)
+          && !wrapsColumns(item.node, item.box, headerItems))
         .sort((a, b) => a.box.left - b.box.left);
       const aligned = headerItems.map(({ box }) => {
         const targetX = (box.left + box.right) / 2;
@@ -907,7 +955,8 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
     .map((node) => ({ node, text: textOf(node), box: node.getBoundingClientRect() }))
     .filter((item) => item.text && item.text.length <= 100 && item.box.height > 0
       && item.box.top > headerRow.getBoundingClientRect().bottom - 4)
-    .filter((item) => ![...item.node.children].some((child) => isVisible(child) && textOf(child) === item.text));
+    .filter((item) => ![...item.node.children].some((child) => isVisible(child) && textOf(child) === item.text)
+      && !wrapsColumns(item.node, item.box, headerItems));
   const sideTokens = textTokens.filter((item) => /^(alış|alım|satış|satım|buy|sell)$/iu.test(item.text));
   if (scanStats) {
     scanStats.geometryTextTokens = textTokens.length;
@@ -1178,20 +1227,23 @@ async function collectCompletedHistory(cryptoOnly = false, stopBefore = '') {
   // Okumanın dökümü: site eksik okunan, tanınmayan ya da atlanan emirleri buradan bildirir.
   const statuses = {};
   const unknownStatuses = new Set();
-  let executedOrders = 0;
-  for (const { status } of seenOrders.values()) {
+  const executed = [];
+  for (const order of seenOrders.values()) {
+    const { status } = order;
     const category = statusCategory(status);
     statuses[category] = (statuses[category] || 0) + 1;
-    if (executedStatus(status)) executedOrders += 1;
+    if (executedStatus(status)) executed.push(order);
     if (category === 'diğer' || category === 'boş') unknownStatuses.add(status || '(boş)');
   }
   const capped = collected.size > MAX_ORDERS;
   const readReport = {
     totalOrders, seenOrders: seenOrders.size, missingOrders: missingOrders(), shortPages: [...shortPages.values()].slice(0, 20),
-    executedOrders, statuses, unknownStatuses: [...unknownStatuses].slice(0, 10), stoppedEarly,
-    complete: !missingOrders() && !shortPages.size && !unknownStatuses.size && !capped,
+    executedOrders: executed.length, statuses, unknownStatuses: [...unknownStatuses].slice(0, 10), stoppedEarly,
+    // Midas'ın gösterdiğinden çok emir sayıldıysa bir satır yanlış okunmuştur.
+    complete: !missingOrders() && !shortPages.size && !unknownStatuses.size && !capped
+      && !(totalOrders !== null && seenOrders.size > totalOrders),
   };
-  return { rows: [...collected.values()].slice(0, MAX_ORDERS), pageCount, paginationStop, labels: historyDiagnostics(root), start, accountSummary: readAccountSummary(), scanStats, readReport, stoppedEarly, stopBefore: stoppedEarly ? stopBefore : '' };
+  return { rows: [...collected.values()].slice(0, MAX_ORDERS), pageCount, paginationStop, labels: historyDiagnostics(root), start, accountSummary: readAccountSummary(), scanStats, readReport, executed, stoppedEarly, stopBefore: stoppedEarly ? stopBefore : '' };
 }
 
 function parseLocaleNumber(value) {
@@ -1330,13 +1382,13 @@ const CRYPTO_NAME_CODES = new Map([
   ['tether', 'USDT'], ['usd coin', 'USDC'], ['pax gold', 'PAXG'],
 ]);
 
-/**
- * Midas birim fiyatı kuruşa yuvarlar (₺2,3456 → ₺2,35); binlerce adetli fonda bu, maliyeti
- * lira lira kaydırır. "Toplam" kuruşu kuruşuna doğrudur: adet × fiyat onu vermiyorsa fiyat toplamdan bulunur.
- */
-function exactPrice(price, units, total) {
-  if (!(units > 0) || !(total > 0)) return price;
-  return price > 0 && Math.abs(units * price - total) <= 0.0051 ? price : total / units;
+/** Satırdaki para tutarlarından adet × fiyata uyanı (fiyat en çok bir kuruş yuvarlanmış olabilir); yoksa null. */
+function matchingTotal(values, price, units) {
+  if (!(price > 0) || !(units > 0)) return null;
+  const rest = [...values];
+  const own = rest.lastIndexOf(price);
+  if (own >= 0) rest.splice(own, 1);
+  return rest.find((value) => Math.abs(units * price - value) <= units * 0.0101 + 0.011) ?? null;
 }
 
 function normalizeRow(row, cryptoOnly = false) {
@@ -1428,13 +1480,15 @@ function normalizeRow(row, cryptoOnly = false) {
   } else if (repeatedCellText || priceValue === text || price === units) {
     if (currencyValues.length && units > 0) price = currencyValues[0] / units;
   }
-  // Satırda önce toplam, sonra birim fiyat yazar. Hücreler ayrılamadıysa (hepsi satırın tamamı) başlıktan okunmaz:
-  // o zaman adet toplam sanılır, fiyat ₺1 çıkardı.
-  const totalValue = currencyValues.length >= 2 ? currencyValues[currencyValues.length - 2]
-    : repeatedCellText ? null : parseMoney(valueByHeader(/^toplam$/i));
-  // Kripto satırlarında fiyat hücresi yanlış eşleşebilir (0,002292 ve toplam 33,00 USDT); toplam onu da düzeltir.
-  // Kısmi emirde toplam bütün emrin tutarı olabilir: yalnızca gerçekleşen adetle uyuşuyorsa kullanılır.
-  if (!partial || (price > 0 && Math.abs(units * price - totalValue) <= totalValue * 0.03)) price = exactPrice(price, units, totalValue);
+  // Midas birim fiyatı kuruşa yuvarlar (₺2,3456 → ₺2,35); binlerce adetli fonda bu, maliyeti lira lira kaydırır.
+  // Toplam kuruşu kuruşuna doğrudur: adet × fiyat onu vermiyorsa tam fiyat toplamdan bulunur. Toplam yalnızca
+  // gösterilen fiyatla uyuşuyorsa kullanılır; böylece yanlış hücre okunsa da fiyat bozulmaz.
+  const total = matchingTotal(currencyValues, price, units);
+  if (total !== null && Math.abs(units * price - total) > 0.0051) price = total / units;
+  const totalValue = repeatedCellText ? null : parseMoney(valueByHeader(/^toplam$/i));
+  // Kripto satırlarında fiyat hücresi yanlış eşleşebilir (0,002292 ve toplam 33,00 USDT); toplam onu düzeltir.
+  if (cryptoOnly && total === null && !partial && totalValue > 0 && units > 0 && price > 0
+    && Math.abs(units * price - totalValue) / totalValue > 0.03) price = totalValue / units;
   if (!(price > 0) && totalValue > 0 && units > 0) price = totalValue / units;
   const amount = parseMoney(getLabel(/işlem tutarı|gerçekleşen tutar|toplam tutar|tutar/i, 'işlem tutarı|gerçekleşen tutar|toplam tutar|tutar'));
   if (!(price > 0) && amount > 0 && units > 0) price = amount / units;
@@ -1456,28 +1510,48 @@ function normalizeRow(row, cryptoOnly = false) {
   return {
     date, time, type, code, units, price, fee, withholdingTax, currency, sourceId: row.sourceId,
     ...(partial ? { partial: { filled: partial.filled, ordered: partial.ordered } } : {}),
-    rawText: row.text, missing, ignoredStablecoin: stablecoinPair,
+    rawText: row.text, totalMatched: total !== null, missing, ignoredStablecoin: stablecoinPair,
     diagnostic: `Alanlar: ${fieldDump}. Ayrıştırılan: kod=${code || '—'}, yön=${type || '—'}, tarih=${date || '—'}, miktar=${units > 0 ? units : '—'}, fiyat=${price > 0 ? price : '—'}. ${!code ? `Sembol ipuçları: ${(row.codeHints || []).slice(0, 6).join(' / ') || 'bulunamadı'}. ` : ''}Eksik=${missing.join(',') || 'yok'}`,
   };
 }
 
+/**
+ * Aynı emir iki yoldan (satır kutusu, ekran konumu) okunmuş olabilir: aynı saniye, kod, yön ve adet tek emirdir.
+ * Fiyatları farklı okunduysa toplam tutarla doğrulanan kalır.
+ */
 function deduplicateOrders(rows) {
   const unique = new Map();
   for (const row of rows) {
     const time = row.time || String(row.rawText || '').match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '';
+    const exactTime = /^\d{1,2}:\d{2}:\d{2}$/.test(time) && row.date && row.code && row.units > 0;
     const key = row.sourceId
       ? `id:${row.sourceId}`
-      : [row.date, row.code, row.type, time, row.units, row.price, row.fee, row.withholdingTax].join('|');
-    if (!unique.has(key)) unique.set(key, row);
+      : [row.date, row.code, row.type, time, row.units,
+        ...(exactTime ? [] : [row.price, row.fee, row.withholdingTax])].join('|');
+    const known = unique.get(key);
+    if (!known || (row.totalMatched && !known.totalMatched)) unique.set(key, row);
   }
   return [...unique.values()];
+}
+
+/** Ekranda gerçekleşmiş görünen ama satırı çıkarılamayan emirler ("4 Mar, 10:20:30 alış 6 adet"). */
+function unreadOrders(orders, rows) {
+  const left = [...rows];
+  return orders.filter((order) => {
+    const date = parseDate(order.date);
+    const units = parseQuantity(order.units);
+    const index = left.findIndex((row) => row.date === date && row.time === order.time && row.type === order.type
+      && (row.partial || !(units > 0) || !(row.units > 0) || row.units === units));
+    if (index >= 0) left.splice(index, 1);
+    return index < 0;
+  }).map((order) => `${order.date} ${order.type === 'SAT' ? 'satış' : 'alış'}${order.units ? ` ${order.units} adet` : ''}`);
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== 'ANALIZ_SCAN_VISIBLE_HISTORY') return undefined;
   const cryptoOnly = message.cryptoOnly === true;
   const stopBefore = /^\d{4}-\d{2}-\d{2}$/.test(message.stopBefore || '') ? message.stopBefore : '';
-  collectCompletedHistory(cryptoOnly, stopBefore).then(({ rows, pageCount, paginationStop, labels, start, scanStats, readReport, stoppedEarly, stopBefore: stoppedAt }) => {
+  collectCompletedHistory(cryptoOnly, stopBefore).then(({ rows, pageCount, paginationStop, labels, start, scanStats, readReport, executed, stoppedEarly, stopBefore: stoppedAt }) => {
     const normalizedCandidates = rows.map((row) => normalizeRow(row, cryptoOnly));
     const uniqueRows = deduplicateOrders(normalizedCandidates);
     const duplicateOrdersRemoved = normalizedCandidates.length - uniqueRows.length;
@@ -1485,8 +1559,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     const normalized = uniqueRows.filter((row) => !row.ignoredStablecoin);
     const ready = normalized.filter((row) => !row.missing.length);
     if (readReport) {
-      // Ekranda gerçekleşmiş görünen ama satırı çıkarılamayan emirler (ör. aynı saniyede verilmiş özdeş iki emir).
-      readReport.droppedOrders = Math.max(0, readReport.executedOrders - uniqueRows.length);
+      const dropped = unreadOrders(executed, uniqueRows);
+      readReport.droppedOrders = dropped.length;
+      readReport.droppedList = dropped.slice(0, 10);
       readReport.complete = readReport.complete && !readReport.droppedOrders;
     }
     const positionsParseDiagnostics = {};
