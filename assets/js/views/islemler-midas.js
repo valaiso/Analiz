@@ -1,18 +1,19 @@
 /* İşlemler sayfasının Midas aktarımı: eklentiyle yatırım ve kripto emir geçmişini okuma, önizleme ve
-   içe aktarma, kapanan dönemlerin temizliği ve aktarım yanıt geçmişi. renderIslemler midasSection'ı çağırır. */
+   içe aktarma ve aktarım yanıt geçmişi. Kayıtlı işlemler silinmez (bkz. midas-merge.js). renderIslemler midasSection'ı çağırır. */
 
-import { h, tl, money, units as fmtUnits, toast, openModal } from '../util.js';
+import { h, tl, money, units as fmtUnits, toast, openModal, fmtDate } from '../util.js';
 import {
-  DB, indexForDate, addLocalMarketAssets, pruneLocalMarketAssets, usdTryAtIndex,
+  DB, indexForDate, addLocalMarketAssets, trimSoldMarketAssets, usdTryAtIndex, loadHistories, tradePriceFits,
 } from '../data.js';
 import {
-  allTransactions, addMidasTransactions, isStoredMidasTransaction, saveMidasAccountSnapshot, pruneMidasHistory,
+  allTransactions, addMidasTransactions, previewMidasTransactions, removeMidasTransactions, saveMidasAccountSnapshot,
   recordScanTrades,
 } from '../store.js';
 import { currentMidasPositions } from '../asset-groups.js';
 import { tonedSection, paginatedRows } from './common.js';
 import { requestMidasHistory } from '../midas-import.js';
 
+/** Kod başına eldeki adet, ilk ve son işlem günü: varlık tamamen satılmış mı buradan anlaşılır. */
 function transactionCycles(rows) {
   const groups = new Map();
   for (const row of rows || []) {
@@ -24,20 +25,9 @@ function transactionCycles(rows) {
   const out = new Map();
   for (const [code, list] of groups) {
     list.sort((a, b) => a.date.localeCompare(b.date) || String(a.time || '').localeCompare(String(b.time || '')));
-    let units = 0, startDate = null, hasBuy = false, hasSell = false;
-    for (const row of list) {
-      const quantity = Number(row.units);
-      if (row.type === 'AL') {
-        hasBuy = true;
-        if (units <= 1e-8) startDate = row.date;
-        units += quantity;
-      } else {
-        hasSell = true;
-        units = Math.max(0, units - quantity);
-        if (units <= 1e-8) { units = 0; startDate = null; }
-      }
-    }
-    out.set(code, { units, startDate, hasBuy, hasSell });
+    let units = 0;
+    for (const row of list) units = row.type === 'AL' ? units + Number(row.units) : Math.max(0, units - Number(row.units));
+    out.set(code, { units, firstDate: list[0].date, lastDate: list.at(-1).date, sold: units <= 1e-8 && list.at(-1).type === 'SAT' });
   }
   return out;
 }
@@ -93,22 +83,34 @@ async function copyMidasLog(field) {
   toast('Aktarım mesajı kopyalandı');
 }
 
-function showMidasPreview(rows, scanInfo, ctx, marketErrors = {}, applyLifecycle = null) {
+/**
+ * scan: { scannedPages, from, crypto, full }. from: okumanın kapsadığı ilk gün (boşsa bütün geçmiş);
+ * full: kullanıcı Midas'ın tamamını yeniden okuttu.
+ */
+async function showMidasPreview(rows, scan, ctx, marketErrors = {}, afterImport = null) {
   const candidates = rows.map((row) => ({
     ...row,
     missing: [...(row.missing || [])],
   }));
-  // Fiyat veritabanında henüz bulunmayan sembollerin işlemlerini de sakla.
-  // Böylece alım/satım kaydı korunur; pozisyon fiyat gelene kadar "fiyat yok" görünür.
+  // Fiyat veritabanında bulunmayan sembollerin işlemleri de aktarılır: satıştaki kâr/zarar fiyat geçmişi
+  // olmadan da hesaplanır; elde duran pozisyon fiyat gelene kadar "fiyat yok" görünür.
   const ready = candidates.filter((row) => !row.missing.length);
   const unmatched = candidates.filter((row) => row.missing.length);
   const unknownCodes = [...new Set(ready.filter((row) => !DB.byCode.has(row.code)).map((row) => row.code))];
-  // Fiyat geçmişi eksik semboller beklenmeden atlanır; diğer işlemler aktarılır.
-  const importable = ready.filter((row) => DB.byCode.has(row.code));
-  const reusedCount = importable.filter((row) => row.fromStore).length;
-  // Önizleme yalnızca yeni işlemleri öne çıkarır; zaten kayıtlı olanlar katlanır.
-  const newRows = importable.filter((row) => !row.fromStore && !isStoredMidasTransaction(row));
-  const knownRows = ready.filter((row) => !newRows.includes(row));
+  // Kodu yanlış okunan işlem, fiyatı o günün fiyatıyla karşılaştırılarak bulunur.
+  await loadHistories([...new Set([...ready, ...allTransactions().filter((tx) => tx.source === 'midas')]
+    .map((row) => row.code).filter((code) => DB.byCode.has(code)))]);
+  const plan = previewMidasTransactions(ready);
+  const newRows = plan.added.map((record) => plan.sourceRows.get(record));
+  const knownRows = [...plan.matched, ...plan.recoded, ...plan.misread].map((pair) => plan.sourceRows.get(pair.record));
+  const oddRows = newRows.filter((row) => tradePriceFits(row.code, row.date, row.price, row.currency) === false);
+  // Kayıtlı olup bu okumada çıkmayan işlemler; yalnızca okumanın kapsadığı günlere bakılır.
+  const firstRead = scan.from || ready.map((row) => row.date).filter(Boolean).sort()[0] || '';
+  const unseen = firstRead ? plan.unseen.filter((tx) => tx.date >= firstRead
+    && (DB.byCode.get(tx.code)?.kind === 'CRYPTO') === Boolean(scan.crypto)) : [];
+  // Silme önerisi yalnızca eksiksiz bir tam okumada yapılır; karar kullanıcınındır.
+  const offerRemoval = Boolean(scan.full) && unseen.length > 0 && !unmatched.length;
+  const removeBox = h('input', { type: 'checkbox' });
   const line = (row) => h('tr', {},
     h('td', {}, row.date || '—'),
     h('td', {}, row.code || '—'),
@@ -134,16 +136,37 @@ function showMidasPreview(rows, scanInfo, ctx, marketErrors = {}, applyLifecycle
     newRows.length
       ? table(newRows, 'Birim fiyat', 'Midas satırı')
       : h('div', { class: 'notice' }, h('strong', {}, 'Yeni işlem yok.'),
-        ` Okunan ${ready.length} işlemin hepsi zaten kayıtlı; kayıtlar güncel.`),
+        ` Okunan ${ready.length} işlemin hepsi zaten kayıtlı${plan.recoded.length ? '; düzeltilecek kayıtlar aşağıda' : ''}.`),
     knownRows.length ? h('details', {},
       h('summary', {}, `Zaten kayıtlı ${knownRows.length} işlemi göster`),
       h('div', { style: 'margin-top:10px' }, table(knownRows, 'Birim fiyat', 'Midas satırı'))) : null);
 
+  const describe = (tx) => `${fmtDate(tx.date)} ${tx.code} ${tx.type === 'SAT' ? 'satış' : 'alış'} ${fmtUnits(tx.units)} × ${money(tx.price)}`;
   const quoteNotice = unknownCodes.length
-    ? h('div', { class: 'notice warn' },
-      `${unknownCodes.join(', ')} için alış tarihinden itibaren fiyat geçmişi alınamadı. Bu kodların işlemleri aktarılmayacak. `
-      + 'Midas kodunun borsa sembolüyle aynı olduğunu kontrol edin ve yeniden deneyin. '
+    ? h('div', { class: 'notice' },
+      `${unknownCodes.join(', ')} için fiyat geçmişi yok. İşlemler yine de kaydedilir; satışların kârı/zararı doğru hesaplanır. `
       + Object.entries(marketErrors).map(([code, error]) => `${code}: ${error}`).join(' · '))
+    : null;
+  const recodedNotice = plan.recoded.length
+    ? h('div', { class: 'notice' }, h('strong', {}, 'Kodu düzeltilecek kayıtlar: '),
+      plan.recoded.map(({ existing, record }) => `${describe(existing)} → ${record.code}`).join(' · '))
+    : null;
+  const misreadNotice = plan.misread.length
+    ? h('div', { class: 'notice warn' }, h('strong', {}, 'Kodu kayıttakinden farklı okunan satırlar aktarılmayacak: '),
+      plan.misread.map(({ existing, record }) => `${describe(record)} (kayıtlı: ${existing.code})`).join(' · '))
+    : null;
+  const oddNotice = oddRows.length
+    ? h('div', { class: 'notice warn' }, h('strong', {}, 'Fiyatı o günün fiyatına uymayan işlemler: '),
+      `${oddRows.map(describe).join(' · ')}. Midas’taki kodla karşılaştır; yanlışsa aktarımdan sonra listeden düzelt.`)
+    : null;
+  const unseenNotice = unseen.length
+    ? h('div', { class: 'notice warn' },
+      h('strong', {}, `Kayıtlı ${unseen.length} işlem Midas’ın bu okumasında görünmedi: `),
+      `${(offerRemoval ? unseen : unseen.slice(0, 12)).map(describe).join(' · ')}${!offerRemoval && unseen.length > 12 ? ' …' : ''}. `,
+      offerRemoval
+        ? h('label', { style: 'display:block;margin-top:8px' }, removeBox,
+          ' Midas’ta da olmadıklarını kontrol ettim, bu kayıtları sil')
+        : 'Kayıtlar silinmedi.')
     : null;
 
   const unmatchedContent = unmatched.length
@@ -158,35 +181,27 @@ function showMidasPreview(rows, scanInfo, ctx, marketErrors = {}, applyLifecycle
     h('button', {
       class: 'btn btn-primary', type: 'button',
       onclick: () => {
-        if (!importable.length && !applyLifecycle) { close(); return; }
-        const lifecycleResult = applyLifecycle?.();
-        if (lifecycleResult && (lifecycleResult.removedTransactions || lifecycleResult.pruned.removed || lifecycleResult.pruned.trimmed)) {
-          logMidas(`Kapalı dönem temizliği: ${lifecycleResult.removedTransactions} Midas işlem kaydı, ${lifecycleResult.pruned.removed} fiyat geçmişi silindi; ${lifecycleResult.pruned.trimmed} açık varlığın geçmişi alış tarihinden başlatıldı.`);
-        }
-        const result = addMidasTransactions(importable);
-        // Erken durulan okumada kayıtlı eski işlemler silinip aynen geri yazılır; yeni sayılmaz.
-        const added = Math.max(0, result.added - reusedCount);
-        logMidas(`${added} yeni işlem eklendi, ${result.updated} mevcut Midas işlemi güncellendi, ${result.skipped} kayıt atlandı${reusedCount ? `, ${reusedCount} kayıtlı işlem korundu` : ''}.`);
+        const result = addMidasTransactions(ready);
+        const removed = offerRemoval && removeBox.checked ? removeMidasTransactions(unseen.map((tx) => tx.id)) : 0;
+        afterImport?.();
+        logMidas(`${result.added} yeni işlem eklendi, ${result.updated} kayıt güncellendi${result.recoded ? ` (${result.recoded} kaydın kodu düzeltildi)` : ''}, ${result.skipped} satır zaten kayıtlıydı ya da atlandı${removed ? `, ${removed} kayıt senin onayınla silindi` : ''}.`);
         close();
-        toast(added || result.updated
-          ? `${added} yeni, ${result.updated} güncellenmiş Midas işlemi kaydedildi`
+        toast(result.added || result.updated || removed
+          ? `${result.added} yeni, ${result.updated} güncellenmiş Midas işlemi kaydedildi${removed ? `; ${removed} kayıt silindi` : ''}`
           : 'Yeni işlem yok; kayıtlar güncel');
         ctx.refresh();
       },
-    }, !newRows.length ? 'Tamam'
-      : unknownCodes.length
-        ? `${newRows.length} yeni işlemi içe aktar (${unknownCodes.join(', ')} hariç)`
-        : `${newRows.length} yeni işlemi içe aktar`));
+    }, newRows.length ? `${newRows.length} yeni işlemi içe aktar` : 'Tamam'));
 
   const body = h('div', { class: 'stack' },
     h('p', { class: 'dim' },
       newRows.length
-        ? `${newRows.length} yeni işlem bulundu (${scanInfo.scannedPages} sayfa okundu; ${knownRows.length} işlem zaten kayıtlı).`
-        : `Yeni işlem yok (${scanInfo.scannedPages} sayfa okundu; ${knownRows.length} işlem zaten kayıtlı).`,
+        ? `${newRows.length} yeni işlem bulundu (${scan.scannedPages} sayfa okundu; ${knownRows.length} işlem zaten kayıtlı).`
+        : `Yeni işlem yok (${scan.scannedPages} sayfa okundu; ${knownRows.length} işlem zaten kayıtlı).`,
       unmatched.length ? ` ${unmatched.length} satırda işlem bilgisi eksik.` : '',
       unknownCodes.length ? ` ${unknownCodes.length} kodda fiyat geçmişi eksik.` : '',
       ' Midas’a hiçbir emir gönderilmez; işlemler bu tarayıcıda kalır.'),
-    quoteNotice,
+    recodedNotice, misreadNotice, oddNotice, unseenNotice, quoteNotice,
     readyContent,
     unmatchedContent,
     actions);
@@ -207,21 +222,17 @@ function midasStopBefore(crypto) {
   return last.toISOString().slice(0, 10);
 }
 
-/** Kayıtlı Midas işlemini eklentinin satır biçimine çevirir (erken durulan okumada birleştirmek için). */
-const storedAsRow = (tx) => ({
-  date: tx.date, time: tx.time || '', type: tx.type, code: tx.code, units: tx.units, price: tx.price,
-  fee: tx.fee || 0, withholdingTax: tx.withholdingTax || 0, currency: tx.currency || '', sourceId: tx.sourceId || '',
-  missing: [], fromStore: true,
-});
-
-async function readMidas(ctx, button) {
+/** full: kayıtlı son işlemde durmaz, Midas'taki bütün emir geçmişini okur (eksik kayıtları tamamlamak için). */
+async function readMidas(ctx, button, { full = false } = {}) {
+  const label = button.textContent;
   button.disabled = true;
   button.textContent = 'Midas ve fiyat verileri okunuyor…';
   logMidas('Midas emir geçmişi taraması başlatıldı.');
+  if (full) logMidas('Tam okuma: bütün sayfalar okunacak, birkaç dakika sürebilir. Kayıtlı işlemler silinmez, eksikler eklenir.');
   logMidas('Fiyat havuzunda olmayan semboller için Midas işlem geçmişindeki açık alış döneminden başlayan fiyat geçmişi aranacak; mevcut ek varlıkların fiyatları da yenilenecek.');
   let accountLogged = false;
   try {
-    const stopBefore = midasStopBefore(false);
+    const stopBefore = full ? '' : midasStopBefore(false);
     if (stopBefore) logMidas(`${stopBefore} öncesindeki işlemler zaten kayıtlı; okuyucu oraya gelince eski sayfaları atlayacak.`);
     const result = await requestMidasHistory(
       DB.funds.map((fund) => fund.code),
@@ -232,13 +243,10 @@ async function readMidas(ctx, button) {
       600_000, { stopBefore },
     );
     if (result.stoppedEarly) {
-      // Yalnızca yeni sayfalar okundu: durma tarihinden önceki kısım kayıtlı işlemlerden tamamlanır.
-      // Sınır net bölünür (okunan satırlardan durma tarihinden öncekiler atılır) ki hiçbir emir iki kez sayılmasın.
-      const older = allTransactions().filter((tx) => tx.source === 'midas'
-        && DB.byCode.get(tx.code)?.kind !== 'CRYPTO' && tx.date < result.stopBefore).map(storedAsRow);
-      const fresh = result.rows.filter((row) => !row.date || row.date >= result.stopBefore);
-      logMidas(`${result.scannedPages} sayfa okundu, kayıtlı son işlemlere ulaşılınca durdu; ${result.stopBefore} öncesindeki ${older.length} kayıtlı işlem korunarak birleştirildi.`);
-      result.rows = [...older, ...fresh];
+      // Yalnızca yeni sayfalar okundu. Durma gününden önceki satırlar yarım bir günden kalmış olabilir;
+      // o günler zaten kayıtlı olduğu için atılır.
+      result.rows = result.rows.filter((row) => !row.date || row.date >= result.stopBefore);
+      logMidas(`${result.scannedPages} sayfa okundu, kayıtlı son işlemlere ulaşılınca durdu; ${result.stopBefore} öncesindeki kayıtlar olduğu gibi kaldı.`);
     }
     logMidas(`Midas okuyucu sürümü: ${result.extensionVersion}.`);
     // Son taramadan beri olan emirler (kapanan pozisyonlarınki dahil) aradaki günlerin düzeltmesi için saklanır.
@@ -255,7 +263,7 @@ async function readMidas(ctx, button) {
       accountLogged = true;
     }
     const { rows } = result;
-    if (!rows.length) {
+    if (!rows.length && !result.stoppedEarly) {
       throw new Error('Tamamlanmış emir satırı bulunamadı. Midas “Emir geçmişi” tablosunda “Gerçekleşti/Tamamlandı” durumundaki kayıtları göster; bekleyen ve iptal emirleri aktarılmaz.');
     }
     const valid = rows.filter((row) => !row.missing?.length);
@@ -296,44 +304,16 @@ async function readMidas(ctx, button) {
         if (row.diagnostic) logMidas(`Satır tanısı ${index + 1}: ${row.diagnostic}`);
       }
     }
-    // Midas fiyat geçmişlerini yalnızca mevcut alış döneminden itibaren tut.
-    // Midas açık pozisyonu varsa işlem satırları eksik olsa dahi kapanış sayma.
-    const positions = currentMidasPositions() || [];
-    const positionCodes = new Set(positions.map((position) => position.code));
-    const cycleEvents = new Map();
-    for (const tx of rows) {
-      const key = [tx.date, tx.code, tx.type, tx.time || '', tx.units, tx.price].join('|');
-      if (!cycleEvents.has(key)) cycleEvents.set(key, tx);
-    }
-    const cycles = transactionCycles([...cycleEvents.values()]);
-    const manualCycles = transactionCycles(allTransactions().filter((tx) => tx.source !== 'midas'));
-    const activeCycleStarts = {};
-    const closedCodes = [];
-    const currentCodes = new Set([...cycles.keys(), ...manualCycles.keys(), ...positionCodes]);
-    for (const code of currentCodes) {
-      const cycle = cycles.get(code);
-      const manualCycle = manualCycles.get(code);
-      const positionOpen = positionCodes.has(code);
-      const manualOpen = (manualCycle?.units || 0) > 1e-8;
-      if (cycle?.units > 1e-8 || positionOpen || manualOpen) {
-        const existingStart = DB.byCode.get(code)?.startDate;
-        activeCycleStarts[code] = cycle?.startDate || manualCycle?.startDate
-          || existingStart || new Date().toISOString().slice(0, 10);
-      } else if (cycle?.hasSell
-        || (manualCycle?.hasBuy && manualCycle?.hasSell)) {
-        closedCodes.push(code);
-      }
-    }
-    const closedSet = new Set(closedCodes);
-    const cycleRows = rows.filter((row) => {
-      if (closedSet.has(row.code)) return false;
-      const start = activeCycleStarts[row.code];
-      return !start || row.date >= start;
-    });
-    const fetchedAssets = Object.values(result.marketData || {}).filter((asset) => !closedSet.has(asset.code)).map((asset) => ({
-      ...asset,
-      startDate: activeCycleStarts[asset.code] || asset.startDate || '',
-    }));
+    // Hangi varlık tamamen satılmış? Kayıtlı işlemler ve bu okuma birlikte sayılır. Midas'ta açık pozisyonu
+    // olan varlık, işlem satırları eksik olsa da satılmış sayılmaz.
+    const positionCodes = new Set((currentMidasPositions() || []).map((position) => position.code));
+    const plan = previewMidasTransactions(valid);
+    const cycles = transactionCycles([...allTransactions(), ...plan.added]);
+    const isSold = (code) => Boolean(cycles.get(code)?.sold) && !positionCodes.has(code);
+    // Satılmış varlığın kayıtlı fiyat geçmişi yeterlidir, yeniden güncellenmez.
+    const fetchedAssets = Object.values(result.marketData || {})
+      .filter((asset) => !(isSold(asset.code) && DB.byCode.has(asset.code)))
+      .map((asset) => ({ ...asset, startDate: asset.startDate || cycles.get(asset.code)?.firstDate || '' }));
     const storedCount = addLocalMarketAssets(fetchedAssets);
     if (fetchedAssets.length) {
       for (const asset of fetchedAssets) {
@@ -347,11 +327,11 @@ async function readMidas(ctx, button) {
       logMidas(`${code}: ${error}`);
     }
     const stillUnknown = [...new Set(valid.filter((row) => !DB.byCode.has(row.code)).map((row) => row.code))];
-    if (stillUnknown.length) logMidas(`Fiyat verisi alınamayan semboller: ${stillUnknown.join(', ')}. Bu semboller tamamlanmadan aktarım onayı açılmayacak.`);
-    showMidasPreview(cycleRows, result, ctx, result.marketErrors || {}, () => ({
-      removedTransactions: pruneMidasHistory(activeCycleStarts, closedCodes, [...cycles.keys()]),
-      pruned: pruneLocalMarketAssets(activeCycleStarts, closedCodes),
-    }));
+    if (stillUnknown.length) logMidas(`Fiyat verisi olmayan semboller: ${stillUnknown.join(', ')}. İşlemleri yine de kaydedilir.`);
+    await showMidasPreview(rows, {
+      scannedPages: result.scannedPages, from: result.stoppedEarly ? result.stopBefore : '', full,
+    }, ctx, result.marketErrors || {}, () => trimSoldMarketAssets(Object.fromEntries(
+      [...cycles].filter(([code]) => isSold(code)).map(([code, cycle]) => [code, cycle.lastDate]))));
   } catch (error) {
     if (error.accountSummary || Object.prototype.hasOwnProperty.call(error, 'positionsCaptured') || error.positions?.length) {
       if (!accountLogged) logMidasAccount(error.accountSummary);
@@ -372,7 +352,7 @@ async function readMidas(ctx, button) {
     toast(error.message);
   } finally {
     button.disabled = false;
-    button.textContent = 'Midas’tan İşlemleri Oku';
+    button.textContent = label;
   }
 }
 
@@ -451,7 +431,9 @@ async function readMidasCrypto(ctx, button) {
     if (unresolvedSymbols.length) {
       logMidas(`${unresolvedSymbols.length} kripto emrinde varlık sembolü okunamadı; USDT/USDC para birimi sembol olarak kullanılmadı. Ayrıntılar önizlemede.`);
     }
-    showMidasPreview(result.rows, result, ctx, result.marketErrors || {});
+    await showMidasPreview(result.rows, {
+      scannedPages: result.scannedPages, from: result.stoppedEarly ? result.stopBefore : '', crypto: true,
+    }, ctx, result.marketErrors || {});
     if (stored) ctx.refresh();
   } catch (error) {
     if (Object.prototype.hasOwnProperty.call(error, 'cryptoPositionsCaptured')) {
@@ -483,6 +465,10 @@ export function midasSection(ctx) {
     class: 'btn btn-primary', type: 'button',
     onclick: (event) => readMidas(ctx, event.currentTarget),
   }, 'Midas’tan İşlemleri Oku');
+  const fullMidasButton = h('button', {
+    class: 'btn', type: 'button', title: 'Bütün emir geçmişini baştan okur, listede eksik olan işlemleri ekler',
+    onclick: (event) => readMidas(ctx, event.currentTarget, { full: true }),
+  }, 'Midas’ın Tamamını Yeniden Oku');
   const cryptoMidasButton = h('button', {
     class: 'btn', type: 'button',
     onclick: (event) => readMidasCrypto(ctx, event.currentTarget),
@@ -496,7 +482,7 @@ export function midasSection(ctx) {
   }, midasActivity.length ? midasActivity.join('\n') : 'Henüz aktarım yapılmadı. Sonuçlar ve hatalar burada görünür.');
   return tonedSection('blue', '⇣', 'Midas Aktarımı',
     'Yatırım veya Kripto ekranında Emir geçmişini açıp ilgili aktarım düğmesine bas. Bekleyen/iptal emirleri atlanır. Emir gönderilmez; işlem kayıtları bu tarayıcıda tutulur.',
-    h('div', { class: 'btn-row' }, midasButton, cryptoMidasButton, copyLogButton),
+    h('div', { class: 'btn-row' }, midasButton, fullMidasButton, cryptoMidasButton, copyLogButton),
     h('label', { style: 'display:block;margin-top:12px;font-weight:600' }, 'Aktarım yanıt geçmişi'),
     midasLogField);
 }

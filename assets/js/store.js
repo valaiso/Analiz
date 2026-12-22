@@ -7,6 +7,7 @@ import { stampChanges, mergeStates, recomputeDetectedAmounts, withBaseAmounts } 
 import { tradingDateFor, createValueRecords } from './store-values.js';
 import { createFlowRecords } from './store-flows.js';
 import { createMidasSnapshot } from './store-midas.js';
+import { planMidasMerge, missingTrades, tradeKey } from './midas-merge.js';
 import { createTrackingRecords } from './store-tracking.js';
 
 const KEY = 'tefas-portfoy-v1';
@@ -105,13 +106,48 @@ function midasTxForCloud() {
     }));
 }
 
-function refreshMidasTxCloud() {
+function refreshMidasTxCloud({ superseded = [], intended = false } = {}) {
   if (!midasTx.length) return false;
   const next = midasTxForCloud();
   if (JSON.stringify(next) === JSON.stringify(state.midasTxCloud || null)) return false;
+  noteDroppedTrades(state.midasTxCloud || [], next, superseded, intended);
   state.midasTxCloud = next;
   persist({ notify: false });
   return true;
+}
+
+const DROPPED_DAYS = 60;
+
+/**
+ * Hesaptaki kopyadan kullanıcı silmeden düşen işlemler (ör. eski kayıtları tutan başka bir bilgisayar
+ * üstüne yazdı) veri kontrolünde uyarılmak üzere saklanır; işlem geri gelince listeden çıkar.
+ */
+function noteDroppedTrades(previous, next, superseded, intended) {
+  const now = new Date();
+  const since = new Date(now.getTime() - DROPPED_DAYS * 86400000).toISOString();
+  const removed = new Set(state.midasTxRemoved || []);
+  const lost = intended ? [] : missingTrades(previous, [...next, ...superseded]).filter((t) => !removed.has(tradeKey(t)));
+  const rows = missingTrades([...(state.midasTxDropped || []), ...lost.map((t) => ({ ...t, lostAt: now.toISOString() }))], next)
+    .filter((t) => t.lostAt >= since && !removed.has(tradeKey(t))).slice(-100);
+  if (rows.length) state.midasTxDropped = rows;
+  else delete state.midasTxDropped;
+}
+
+/** Veri kontrolünün baktığı işlem kayıtları (hesaptaki kopya; telefonda da aynıdır). */
+export const tradeRecords = () => ({
+  trades: state.midasTxCloud || [], scanTrades: scanRebuild().trades,
+  dropped: state.midasTxDropped || [], removed: state.midasTxRemoved || [],
+});
+
+/** Kullanıcının kendi sildiği Midas işlemleri: veri kontrolü bunları eksik saymaz. */
+function rememberRemoved(trades) {
+  if (trades.length) state.midasTxRemoved = [...new Set([...(state.midasTxRemoved || []), ...trades.map(tradeKey)])].slice(-300);
+}
+
+/** Fiyat listesinde olmayan varlığın para birimi: Midas işleminde yazan. */
+export function midasTradeCurrency(code) {
+  const same = (tx) => tx.code === code && tx.currency;
+  return (midasTx.find(same) || (state.midasTxCloud || []).find(same))?.currency || '';
 }
 
 /** Bulut durumu yüklendikten sonra çağrılır: hesaptaki Midas işlem kopyası eksik ya da eskiyse günceller. */
@@ -121,13 +157,14 @@ export function ensureMidasTxSynced() {
   return changed;
 }
 
-function persistMidasTransactions() {
+/** change: { superseded: düzeltilen kayıtların eski hâli, intended: kullanıcı kendisi sildi } */
+function persistMidasTransactions(change = {}) {
   try {
     localStorage.setItem(MIDAS_KEY, JSON.stringify(midasTx));
   } catch (err) {
     console.error('Midas işlemleri bu tarayıcıya kaydedilemedi', err);
   }
-  refreshMidasTxCloud();
+  refreshMidasTxCloud(change);
   listeners.forEach((fn) => fn(state));
 }
 
@@ -167,23 +204,6 @@ export function saveMarketAssets(assets) {
   return state.marketAssets.length;
 }
 
-/** Remove completed Midas cycles and keep only the currently open cycle. */
-export function pruneMidasHistory(activeCycleStarts = {}, closedCodes = [], synchronizedCodes = []) {
-  const closed = new Set((closedCodes || []).map((code) => String(code).toLocaleUpperCase('tr')));
-  const synchronized = new Set((synchronizedCodes || []).map((code) => String(code).toLocaleUpperCase('tr')));
-  const before = midasTx.length;
-  midasTx = midasTx.filter((tx) => {
-    const code = String(tx.code || '').toLocaleUpperCase('tr');
-    if (closed.has(code)) return false;
-    if (synchronized.has(code)) return false;
-    const startDate = activeCycleStarts[code];
-    return !startDate || tx.date >= startDate;
-  });
-  const removed = before - midasTx.length;
-  if (removed) persistMidasTransactions();
-  return removed;
-}
-
 /* Toplam değer geçmişi store-values.js'te; para giriş/çıkışı, geç tarama düzeltmesi, tahvil ve
    temettü kayıtları store-flows.js'te; takip başlangıcı fotoğrafı, gün başı adetleri, FIFO partileri ve
    başlangıçtan beri defter store-tracking.js'te. Dosyanın sonunda bu durumla kurulup buradan dışa aktarılır. */
@@ -199,6 +219,9 @@ export function pruneMidasHistory(activeCycleStarts = {}, closedCodes = [], sync
  */
 let referencePrice = () => null;
 export function setReferencePriceLookup(fn) { referencePrice = typeof fn === 'function' ? fn : () => null; }
+// İşlem fiyatı o varlığın o günkü fiyatına uyuyor mu (data.js kurar); kodu yanlış okunan emri bulmak için.
+let tradePriceFits = () => null;
+export function setTradePriceCheck(fn) { tradePriceFits = typeof fn === 'function' ? fn : () => null; }
 
 function isPhantomMidasFill(tx, siblings) {
   if (tx.source !== 'midas' || Number(tx.price) !== 1) return false;
@@ -223,7 +246,7 @@ export function cleanupStoredData() {
   const before = midasTx.length;
   midasTx = withoutPhantomFills(midasTx);
   const phantomFills = before - midasTx.length;
-  if (phantomFills) persistMidasTransactions();
+  if (phantomFills) persistMidasTransactions({ intended: true });
   const staleQuotes = dropStaleQuotes();
   return { phantomFills, staleQuotes };
 }
@@ -263,44 +286,20 @@ function transactionFingerprint(tx) {
     Number(tx.units), Number(tx.price), Number(tx.fee || 0), Number(tx.withholdingTax || 0)].join('|');
 }
 
-function transactionCoreFingerprint(tx) {
-  return [tx.date, String(tx.code || '').trim().toLocaleUpperCase('tr'), tx.type,
-    Number(tx.units)].join('|');
-}
-
-/** Okunan Midas satırı bu tarayıcıda zaten kayıtlı mı? (kaynak kimliği ya da tarih/kod/tür/adet) */
-export function isStoredMidasTransaction(row) {
-  const code = String(row?.code || '').trim().toLocaleUpperCase('tr');
-  const type = row?.type === 'SAT' ? 'SAT' : 'AL';
-  const id = String(row?.sourceId || '');
-  if (id && midasTx.some((tx) => tx.sourceId === id)) return true;
-  const core = transactionCoreFingerprint({ date: row?.date, code, type, units: row?.units });
-  return midasTx.some((tx) => transactionCoreFingerprint(tx) === core);
-}
-
-/** Midas işlemlerini ayrı localStorage anahtarında saklar; hesaba yalnızca sade kopyaları gider. */
-export function addMidasTransactions(rows) {
-  const manualFingerprints = new Set(state.tx.map(transactionFingerprint));
-  const importedById = new Map(midasTx.filter((t) => t.sourceId).map((t) => [t.sourceId, t]));
-  const importedWithoutIdByCore = new Map();
-  for (const tx of midasTx.filter((t) => !t.sourceId)) {
-    const key = transactionCoreFingerprint(tx);
-    if (!importedWithoutIdByCore.has(key)) importedWithoutIdByCore.set(key, []);
-    importedWithoutIdByCore.get(key).push(tx);
-  }
-  const importedFingerprintsWithoutId = new Set(
-    midasTx.filter((t) => !t.sourceId).map(transactionFingerprint),
-  );
-  const batchIds = new Set();
-  const batchFingerprintsWithoutId = new Set();
-  const profile = state.activeProfile;
-  let added = 0, updated = 0, skipped = 0;
-  const incomingSiblings = new Set((rows || []).filter((tx) => Number(tx.price) !== 1)
+/** Okunan Midas satırlarını kayıt biçimine çevirir; eksik, hatalı ve iki kez okunmuş satırları ayıklar. */
+function midasRecords(rows) {
+  const manual = new Set(state.tx.map(transactionFingerprint));
+  const siblings = new Set((rows || []).filter((tx) => Number(tx.price) !== 1)
     .map((tx) => [String(tx.date || ''), String(tx.code || '').trim().toLocaleUpperCase('tr'), tx.type === 'SAT' ? 'SAT' : 'AL', Number(tx.units)].join('|')));
+  const ids = new Set();
+  const seen = new Map();
+  const records = [];
+  const sourceRows = new Map();                // kayıt → Midas'tan okunan satır (önizlemede gösterilir)
+  let skipped = 0;
   for (const tx of rows || []) {
     const record = {
       id: `midas-${uid()}`,
-      profile,
+      profile: state.activeProfile,
       source: 'midas',
       sourceId: String(tx.sourceId || ''),
       date: String(tx.date || ''),
@@ -314,57 +313,64 @@ export function addMidasTransactions(rows) {
       withholdingTax: Number(tx.withholdingTax || 0),
       note: tx.note || 'Midas aktarımı',
     };
-    if (!record.date || !record.code || !(record.units > 0) || !(record.price > 0)) { skipped += 1; continue; }
-    if (isPhantomMidasFill(record, incomingSiblings)) { skipped += 1; continue; }
-    if (GENERIC_CRYPTO_CODES.has(record.code.toLocaleUpperCase('en-US'))) { skipped += 1; continue; }
     const fingerprint = transactionFingerprint(record);
-    if (manualFingerprints.has(fingerprint)) { skipped += 1; continue; }
-    if (record.sourceId) {
-      if (batchIds.has(record.sourceId)) { skipped += 1; continue; }
-      batchIds.add(record.sourceId);
-      const existing = importedById.get(record.sourceId);
-      if (existing) {
-        const changed = ['date', 'code', 'type', 'units', 'price', 'fee', 'withholdingTax'].some((key) => existing[key] !== record[key])
-          || Boolean(record.currency && existing.currency !== record.currency)
-          || Boolean(record.time && existing.time !== record.time);
-        if (changed) {
-          Object.assign(existing, record, {
-            id: existing.id, profile: existing.profile,
-            currency: record.currency || existing.currency || '',
-            time: record.time || existing.time || '',
-          });
-          updated += 1;
-        } else skipped += 1;
-        continue;
-      }
-    } else {
-      const sameCore = importedWithoutIdByCore.get(transactionCoreFingerprint(record)) || [];
-      if (sameCore.length === 1) {
-        const existing = sameCore[0];
-        const changed = existing.price !== record.price || existing.fee !== record.fee
-          || Number(existing.withholdingTax || 0) !== record.withholdingTax
-          || Boolean(record.currency && existing.currency !== record.currency)
-          || Boolean(record.time && existing.time !== record.time);
-        if (changed) {
-          Object.assign(existing, record, {
-            id: existing.id, profile: existing.profile,
-            currency: record.currency || existing.currency || '',
-            time: record.time || existing.time || '',
-          });
-          updated += 1;
-        } else skipped += 1;
-        continue;
-      }
-      if (sameCore.length > 1 || importedFingerprintsWithoutId.has(fingerprint)
-        || batchFingerprintsWithoutId.has(fingerprint)) { skipped += 1; continue; }
-      batchFingerprintsWithoutId.add(fingerprint);
-      importedFingerprintsWithoutId.add(fingerprint);
-    }
-    midasTx.push(record);
-    added += 1;
+    // Aynı satır iki kez okunmuşsa (kimliği ya da saati aynı, veya birinde saat yok) tek işlemdir;
+    // saatleri farklı iki özdeş emir iki ayrı işlemdir.
+    const twice = (record.sourceId && ids.has(record.sourceId)) || (seen.get(fingerprint) || []).some((other) => (
+      record.sourceId && other.sourceId ? false : !record.time || !other.time || record.time === other.time));
+    if (!record.date || !record.code || !(record.units > 0) || !(record.price > 0)
+      || isPhantomMidasFill(record, siblings) || GENERIC_CRYPTO_CODES.has(record.code.toLocaleUpperCase('en-US'))
+      || manual.has(fingerprint) || twice) { skipped += 1; continue; }
+    if (record.sourceId) ids.add(record.sourceId);
+    seen.set(fingerprint, [...(seen.get(fingerprint) || []), record]);
+    sourceRows.set(record, tx);
+    records.push(record);
   }
-  if (added || updated) persistMidasTransactions();
-  return { added, updated, skipped };
+  return { records, sourceRows, skipped };
+}
+
+/** Okunan satırlar kaydedilirse ne olacağı (hiçbir şey değiştirmez); alanları için bkz. planMidasMerge. */
+export function previewMidasTransactions(rows) {
+  const { records, sourceRows, skipped } = midasRecords(rows);
+  return { ...planMidasMerge(midasTx, records, tradePriceFits), sourceRows, skipped };
+}
+
+/**
+ * Midas işlemlerini ayrı localStorage anahtarında saklar; hesaba yalnızca sade kopyaları gider.
+ * Kayıtlı hiçbir işlem silinmez: yeni emir eklenir, aynı emrin kaydı düzeltilir (bkz. midas-merge.js).
+ */
+export function addMidasTransactions(rows) {
+  const plan = previewMidasTransactions(rows);
+  const superseded = [];
+  let skipped = plan.skipped + plan.misread.length;
+  for (const { existing, record } of [...plan.matched, ...plan.recoded]) {
+    const next = {
+      ...record, id: existing.id, profile: existing.profile, note: existing.note || record.note,
+      sourceId: record.sourceId || existing.sourceId || '', time: record.time || existing.time || '',
+      currency: record.currency || existing.currency || '',
+      // Midas satırında kesinti okunamadıysa kayıttaki (elle girilmiş olabilir) korunur.
+      fee: record.fee || Number(existing.fee || 0), withholdingTax: record.withholdingTax || Number(existing.withholdingTax || 0),
+    };
+    if (Object.keys(next).every((key) => existing[key] === next[key])) { skipped += 1; continue; }
+    superseded.push({ ...existing });
+    Object.assign(existing, next);
+  }
+  midasTx.push(...plan.added);
+  const added = plan.added.length;
+  const updated = superseded.length;
+  if (added || updated) persistMidasTransactions({ superseded });
+  return { added, updated, skipped, recoded: plan.recoded.length, misread: plan.misread.length };
+}
+
+/** Tam okumada Midas'ta bulunmayan kayıtlar, kullanıcı onaylarsa silinir. */
+export function removeMidasTransactions(ids) {
+  const chosen = new Set(ids || []);
+  const removed = midasTx.filter((tx) => chosen.has(tx.id));
+  if (!removed.length) return 0;
+  midasTx = midasTx.filter((tx) => !chosen.has(tx.id));
+  rememberRemoved(removed);
+  persistMidasTransactions({ intended: true });
+  return removed.length;
 }
 
 export function addTransaction(tx) {
@@ -386,23 +392,24 @@ export function addTransaction(tx) {
 export function updateTransaction(id, patch) {
   const t = [...state.tx, ...midasTx].find((x) => x.id === id);
   if (!t) return false;
+  const before = { ...t };
   Object.assign(t, patch);
   t.units = Number(t.units);
   t.price = Number(t.price);
   t.fee = Number(t.fee || 0);
   t.withholdingTax = Number(t.withholdingTax || 0);
-  if (t.source === 'midas') persistMidasTransactions();
-  else persist();
+  if (t.source === 'midas') {
+    if (tradeKey(before) !== tradeKey(t)) rememberRemoved([before]);
+    persistMidasTransactions({ superseded: [before] });
+  } else persist();
   return true;
 }
 
 export function removeTransaction(id) {
   const before = state.tx.length;
   state.tx = state.tx.filter((t) => t.id !== id);
-  const midasBefore = midasTx.length;
-  midasTx = midasTx.filter((t) => t.id !== id);
   if (state.tx.length !== before) persist();
-  else if (midasTx.length !== midasBefore) persistMidasTransactions();
+  else removeMidasTransactions([id]);
 }
 
 export const allTransactions = () => [...state.tx, ...withoutPhantomFills(midasTx)];
@@ -476,7 +483,7 @@ export function importJSON(text, mode = 'replace') {
   // Midas kayıtları bu tarayıcıdaysa hesaptaki kopya buradakiyle aynı tutulur.
   if (!Array.isArray(parsed.midasTx)) refreshMidasTxCloud();
   persist();
-  if (Array.isArray(parsed.midasTx)) persistMidasTransactions();
+  if (Array.isArray(parsed.midasTx)) persistMidasTransactions({ intended: true });
   return state.tx.length;
 }
 

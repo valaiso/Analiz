@@ -6,12 +6,17 @@ import { h, tl, fmtDate, toast } from '../util.js';
 import {
   midasBaselineState, pendingCashflow, updateMidasBaseline, attachBaselineBook, trackingStart, trackingBaseline,
   sinceStartLedger, valueHistory, cashflows, confirmPendingCashflow, rejectPendingCashflow, revisePendingCashflow,
-  dividendsBetween, manualCashflowsBetween, addScanWindows,
+  dividendsBetween, manualCashflowsBetween, addScanWindows, tradeRecords,
 } from '../store.js';
+import { indexForDate, usdTryAtIndex } from '../data.js';
+import { flowWarnings } from '../trade-checks.js';
 import { accountWindows, hasInteriorDays, pendingFlowDate, istanbulDay, scanTradesBetween } from '../scan-rebuild.js';
 import {
   midasBaseline, unexplainedChange, cashflowThreshold, weeklyMarketGain, accountBook, bookCashflow, usdCashFxGain,
 } from '../asset-groups.js';
+
+/** Günün USD/TRY kuru (yoldaki emrin TL karşılığı için); bilinmiyorsa 0. */
+export const usdRateOn = (date) => usdTryAtIndex(Math.max(0, indexForDate(date))) || 0;
 
 // Para hareketi sorusunda seçilen gün: panel dakikada bir yeniden çizilince öneriye dönmesin.
 let pendingDateChoice = { key: null, date: null };
@@ -103,11 +108,14 @@ export function pendingCashflowNotice(ctx) {
   const dateField = h('div', { class: 'cashflow-date' },
     h('label', {}, deposit ? 'Hangi gün yatırdın? ' : 'Hangi gün çektin? ', dateInput),
     h('span', { class: 'dim' }, ` Öneri: ${fmtDate(when.date)} (${dateReason}).`));
+  // Hesaba henüz geçmemiş (ya da yeni geçmiş) bir emir para hareketi sanılmış olabilir.
+  const orderHint = flowWarnings({ ...tradeRecords(), flows: cashflows(), pending, today: pending.date, rateOf: usdRateOn }).pending;
   return h('div', { class: 'notice warn' },
     h('strong', {}, deposit ? `Hesaba ${tl(pending.amount)} para eklendi mi?` : `Hesaptan ${tl(-pending.amount)} para çekildi mi?`),
     ` Son iki Midas taraması arasında (${pending.from ? fmtDate(istanbulDay(pending.from) || pending.from.slice(0, 10)) : '—'} → ${fmtDate(istanbulDay(pending.to) || pending.date)}) toplam değer, hisse/fon/ETF/kripto fiyat hareketiyle açıklanamayacak kadar ${deposit ? 'arttı' : 'azaldı'}. `
     + 'Evet dersen yatırılan para olarak kaydedilir ve gerçek getiri hesabında getiri sayılmaz. '
     + 'Bu tutarın içinde temettü varsa İşlemler → Temettü Geliri’ne gir; temettü kadarı otomatik olarak getiriye geçer. ',
+    orderHint ? h('p', { style: 'margin:8px 0' }, h('strong', {}, orderHint)) : null,
     dateField,
     h('button', {
       class: 'btn btn-sm btn-primary', type: 'button', style: 'margin-left:6px',

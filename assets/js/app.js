@@ -317,6 +317,8 @@ function runStorageCleanup() {
     const snapshot = getMidasAccountSnapshot() || {};
     const keepCodes = [
       ...(snapshot.positions || []), ...(snapshot.cryptoPositions || []), ...allTransactions(),
+      // Telefonda Midas işlemleri yalnızca hesaptaki kopyadadır; satılmış varlığın fiyatları silinmesin.
+      ...(getState().midasTxCloud || []),
     ].map((row) => row?.code).filter(Boolean);
     const assets = cleanupLocalMarketAssets(keepCodes);
     if (phantomFills || staleQuotes || assets) {

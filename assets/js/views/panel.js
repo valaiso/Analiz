@@ -1,7 +1,7 @@
 /* Panel: portföyün özeti - toplam değer, günlük ve toplam kazanç, pozisyonlar. */
 
 import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate } from '../util.js';
-import { DB, cachedHistory, exactPriceAtIndex } from '../data.js';
+import { DB, cachedHistory, exactPriceAtIndex, tradePriceFits } from '../data.js';
 import { cashflowCalendar, realReturn } from '../insights.js';
 import { runDataChecks } from '../verify.js';
 import { isTurkishMarketClosed } from '../holidays.js';
@@ -10,12 +10,12 @@ import {
   recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, setPushTotals, cashflows,
   midasBaselineState, pendingCashflow, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, sinceStartLedger, syncSinceStartLedger,
-  dividends, bonds, settings, setSetting,
+  dividends, bonds, settings, setSetting, tradeRecords,
 } from '../store.js';
 import { rebuildScanGaps } from '../scan-rebuild.js';
 import {
   currentMidasPositions, currentMidasCryptoPositions, addSiteMarketMetrics, applyDailyMarketTransactions,
-  groupAssetRows, assetType, midasStockAccountValue, assetLabel,
+  groupAssetRows, assetType, midasStockAccountValue, assetLabel, FROZEN_FUND_CODES,
 } from '../asset-groups.js';
 import { groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
@@ -24,7 +24,7 @@ import {
   valueChartSection, cashflowMonthsCard, realizedCard, oversoldNotice, bondHoldingsCard, todayInIstanbul,
 } from './panel-sections.js';
 import { heroSection } from './panel-hero.js';
-import { checkScanCashflow, pendingCashflowNotice } from './panel-cashflow.js';
+import { checkScanCashflow, pendingCashflowNotice, usdRateOn } from './panel-cashflow.js';
 import { estimateStopaj, stopajCard, goalTaxRate } from './panel-stopaj.js';
 import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondBookSchedule, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
 
@@ -412,6 +412,14 @@ export function renderPanel(ctx) {
         .reduce((sum, item) => sum + item.amount, 0) : 0,
       pending: pendingCashflow(), oversold: analysis.holdings.filter((x) => x.oversold
         && (!trackingStart() || String(x.oversoldDate || '') >= trackingStart())).map((x) => x.code),
+      tradeRecords: {
+        ...tradeRecords(), scanAt: midasSnapshot?.stockCapturedAt || '',
+        positions: stockPositionsCaptured ? midasSnapshot.positions : null,
+        priceFits: tradePriceFits, rateOf: usdRateOn,
+        // Tasfiyedeki fonlar hesaplara katılmaz; kripto ayrı hesaptadır.
+        skip: (code) => FROZEN_FUND_CODES.has(code) || DB.byCode.get(code)?.kind === 'CRYPTO'
+          || (midasSnapshot?.cryptoPositions || []).some((row) => row.code === code),
+      },
     });
   }
 

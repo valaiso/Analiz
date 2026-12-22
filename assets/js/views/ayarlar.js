@@ -14,6 +14,8 @@ import { lastDataChecks } from '../verify.js';
 import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, syncPushSubscription, registeredDeviceCount } from '../push.js';
 import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue, portfolioHistory, bondValueNative } from '../bonds.js';
 import { exportTables, toCsv, EXPORT_CHOICES } from '../export-csv.js';
+import { supabase } from '../supabase-client.js';
+import { listCloudBackups, loadCloudBackup } from '../cloud-backup.js';
 
 /**
  * Sayıyı hem Türkçe hem İngilizce yazımdan okur.
@@ -197,6 +199,36 @@ function themeCard() {
   }
   show();
   return sectionCard('Tema', 'Seçimin diğer cihazlarında da geçerli olur', options, modeField);
+}
+
+/** Sunucunun her gece aldığı yedekler: gün seçilir ve dosya olarak indirilir (cloud-backup.js). */
+function cloudBackupRow() {
+  const select = h('select', { 'aria-label': 'Yedek günü' });
+  const button = h('button', { class: 'btn', type: 'button' }, '↓ Bu Günü İndir');
+  const controls = h('div', { class: 'btn-row', style: 'margin-top:6px', hidden: true }, select, button);
+  const line = h('span', { class: 'dim', style: 'font-size:.8125rem' }, 'Yedekler okunuyor…');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      downloadText(`analiz-yedek-${select.value}.json`, await loadCloudBackup(supabase, select.value));
+      toast('Yedek indirildi');
+    } catch (error) {
+      toast(`Yedek indirilemedi: ${error.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  void listCloudBackups(supabase).catch(() => null).then((days) => {
+    if (!days?.length) {
+      line.textContent = days ? 'İlk yedek bu gece 23:45’te alınacak.' : 'Yedekler okunamadı ya da günlük yedek henüz kurulmadı.';
+      return;
+    }
+    line.textContent = `Son yedek ${fmtDate(days[0])}; ${days.length} günün yedeği var. Geri dönmek için indir, bilgisayarda “Yedekten Yükle” ile aç.`;
+    select.append(...days.map((day) => h('option', { value: day }, fmtDate(day))));
+    controls.hidden = false;
+  });
+  return h('div', { style: 'margin-top:14px' },
+    h('strong', { style: 'display:block' }, 'Günlük otomatik yedek'), line, controls);
 }
 
 export function renderAyarlar(ctx) {
@@ -385,6 +417,7 @@ export function renderAyarlar(ctx) {
         },
       }, 'Excel/CSV\'den Ekle'),
       fileInput),
+    cloudBackupRow(),
     csvExportRow()));
 
   /* ----------------------------------------------------------------- veri durumu */

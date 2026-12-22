@@ -207,10 +207,11 @@ export async function analyze(txs) {
   /* ------------------------------------------------------------------ seriler */
 
   const unpricedOpen = holdings.filter((holding) => !holding.closed && (holding.missingPrice || holding.missingFx));
-  const hasUnpricedTransactions = txs.some((tx) => !NO_PROFIT_CODES.has(tx.code)
-    && !isNum(priceAtIndex(cachedHistory(tx.code), last)));
-  const pricedTxs = txs.filter((tx) => !NO_PROFIT_CODES.has(tx.code)
-    && isNum(priceAtIndex(cachedHistory(tx.code), last)));
+  // Tamamen satılmış varlığın bugünkü fiyatı gerekmez: alış ve satışı kazancını tek başına belirler.
+  const closedCodes = new Set(holdings.filter((holding) => holding.closed).map((holding) => holding.code));
+  const isPriced = (tx) => closedCodes.has(tx.code) || isNum(priceAtIndex(cachedHistory(tx.code), last));
+  const hasUnpricedTransactions = txs.some((tx) => !NO_PROFIT_CODES.has(tx.code) && !isPriced(tx));
+  const pricedTxs = txs.filter((tx) => !NO_PROFIT_CODES.has(tx.code) && isPriced(tx));
   const series = buildSeries(pricedTxs);
   // Net yatırılan tutar işlem akışlarından hesaplanır; fiyat geçmişi eksik
   // sembollerin alım/satımları da ana para toplamına dahil kalmalıdır.
@@ -278,6 +279,7 @@ export function buildSeries(txs) {
   const start = Math.min(...indices);
   const end = lastIndex();
   const units = new Map();
+  const tradePrice = new Map();                // fiyatı olmayan günlerde son işlem fiyatı kullanılır
   const dates = [], value = [], invested = [], twr = [], dailyPL = [];
 
   let cumInvested = 0;
@@ -288,6 +290,7 @@ export function buildSeries(txs) {
     let cashFlow = 0;
     for (const t of byIdx.get(idx) || []) {
       const cur = units.get(t.code) || 0;
+      tradePrice.set(t.code, t.price);
       if (t.type === 'SAT') {
         const qty = Math.min(t.units, cur);
         units.set(t.code, cur - qty);
@@ -302,7 +305,7 @@ export function buildSeries(txs) {
     let total = 0;
     for (const [code, qty] of units) {
       if (qty <= EPS) continue;
-      const price = priceAtIndex(cachedHistory(code), idx);
+      const price = priceAtIndex(cachedHistory(code), idx) ?? tradePrice.get(code);
       const fx = fxToTRY(code, idx);
       if (isNum(price) && isNum(fx)) total += qty * price * fx;
     }

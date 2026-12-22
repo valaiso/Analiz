@@ -5,6 +5,7 @@
 import { DB, cachedHistory, exactPriceAtIndex, indexForDate, lastIndex, usdTryAtIndex } from './data.js';
 import { isTurkishMarketClosed } from './holidays.js';
 import { needsIntradayQuote } from './market-metrics.js';
+import { tradeChecks } from './trade-checks.js';
 
 /** TEFAS'ta fiyatlanan fon mu? (yatırım, emeklilik ve borsa yatırım fonları; hisse ve ABD ETF'i değil) */
 export const isTefasFund = (row) => ['YAT', 'EMK', 'BYF'].includes(
@@ -51,7 +52,7 @@ export function runDataChecks(input) {
   const {
     snapshot, rows = [], stockAccount, cryptoTotal = 0, total, recordTotal = total, dailyAmount, dailyExtra = 0,
     history = {}, flows = [], start, baseline, pending, oversold = [], totalGain = null, realizedSinceStart = 0, usdFxGain = 0,
-    dividendsSinceStart = 0, openingRows = null,
+    dividendsSinceStart = 0, openingRows = null, tradeRecords = null,
   } = input;
   const checks = [];
   const add = (status, title, detail) => checks.push({ status, title, detail });
@@ -219,7 +220,10 @@ export function runDataChecks(input) {
   if (pending) add('warn', 'Onay bekleyen para hareketi', `Panelin üstündeki "para eklendi mi?" sorusunu yanıtla (${tl(pending.amount)}).`);
   if (oversold.length) add('warn', 'Alış kaydı eksik satış', `${oversold.join(', ')}: satılan adet kayıtlı alışlardan fazla.`);
 
-  // 10) Nakit payı makul mü (Midas toplamında olup pozisyon listesinde olmayan tutar)
+  // 10) İşlem kayıtları: kaybolan, kodu yanlış okunan ya da hesaba henüz geçmemiş işlem var mı?
+  if (tradeRecords) checks.push(...tradeChecks({ ...tradeRecords, baselineRows: baseline?.rows, start, flows, pending, today }));
+
+  // 11) Nakit payı makul mü (Midas toplamında olup pozisyon listesinde olmayan tutar)
   if (stockAccount && isNum(total) && total > 0 && stockAccount.cash > 0) {
     const share = stockAccount.cash / total;
     add(share > 0.1 ? 'warn' : 'ok', 'Nakit / takastaki para',

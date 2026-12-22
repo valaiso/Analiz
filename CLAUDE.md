@@ -14,7 +14,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | `scripts/update.py` | TEFAS ve kıyas verisi → `data/tefas.sqlite` → `dist/` |
 | `scripts/` | `tefas` (API), `benchmarks`, `fund_lists` (hafif liste), `buckets`, `categorize`, `check_fresh` (derleme gerekli mi), `check_imports`, `held_symbols` (hesaptaki kodlar), `market_holidays`, `daily_push` (18:00 bildirimi), `tq_report_push` (TEFAS Quant bildirimi) |
 | `.github/workflows/` | `update-data.yml` (veri + yayın), `daily-push.yml` (günlük bildirim), `tq-report-push.yml` (TEFAS Quant aylık rapor bildirimi) |
-| `supabase/` | `portfolio_state.sql`, `push_subscriptions.sql`, `value_history.sql`, `github-cron.sql` (dış zamanlayıcı), `functions/live-quotes` (canlı fiyat) |
+| `supabase/` | `portfolio_state.sql`, `push_subscriptions.sql`, `value_history.sql`, `daily-backup.sql` (gece yedeği), `github-cron.sql` (dış zamanlayıcı), `functions/live-quotes` (canlı fiyat) |
 | `tests/` | `*.test.js` (Node) ve `test_*.py`; çok cihazlı eşitleme denemeleri `cihazlar.js` ile |
 | `data/`, `dist/`, `_*-test.html`, `.claude/` | **Git dışı.** Yayımlanan veri depoda durmaz, yalnızca Pages çıktısındadır |
 
@@ -29,7 +29,9 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Tahvil, eurobond | `bonds.js` |
 | Vergi | `tax.js` (FIFO stopaj), `tax-report.js` (beyan sınırları) |
 | Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 görünüm) |
-| Midas aktarımı | `midas-import.js`, `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js`, `verify.js` |
+| Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
+| Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları); sonuç Ayarlar'da |
+| Yedek | `store.js` (`exportJSON`, `importJSON`), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
 | Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
 | Grafik, tema, tatil | `charts.js` (kendi SVG kodu), `theme.js`, `holidays.js` |
@@ -73,7 +75,9 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 
 - **Her durum değişikliği `persist()`'ten geçmeli.** Geçmezse damgalanmaz ve başka bir cihaz üstüne yazar. Yeni bir kayıt listesi
   `sync-merge.js` → `COLLECTIONS`'a eklenmeli ve her kaydın `id`'si olmalı; aksi hâlde eski bir cihaz kayıtları silebilir.
-- **Gerçek hesapla deneme yapma.** `portfolio_state` geçmiş tutmaz, yanlış yazılan geri gelmez. Denemeyi testlerde uydurma veriyle yap.
+- **Gerçek hesapla deneme yapma.** `portfolio_state` geçmiş tutmaz; gece yedeği (`daily-backup.sql`) en fazla bir önceki geceye döndürür. Denemeyi testlerde uydurma veriyle yap.
+- **Midas aktarımı kayıtlı işlemi silmez.** Satılan ya da fiyatı bulunamayan varlığın işlemleri de durur; silinirse satışın kârı/zararı
+  kaybolur. Kayıt yalnızca kullanıcı isterse silinir. Midas satırlarında emir kimliği yoktur; eşleştirme gün, kod, adet, fiyat ve saatledir.
 - `store-*.js` dosyaları `createX(store)` biçimindedir; modül düzeyinde durum tutma, testler her cihaza ayrı durum kurar.
 - Aynı gün alım satımda saat yoksa alış satıştan önce sayılır. Hafta sonu değeri cumaya yazılır. Takip başlangıcından önceki veri gösterilmez.
 - Tahvil değeri iki ödeme arasında sabittir; alış para girişi, kupon para çıkışı sayılır (`bonds.js` başındaki açıklama).

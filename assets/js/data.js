@@ -3,7 +3,9 @@
    istek atılır ve bellekte tutulur. */
 
 import { isNum } from './util.js';
-import { getMarketAssets, saveMarketAssets, getMidasAccountSnapshot, setReferencePriceLookup } from './store.js';
+import {
+  getMarketAssets, saveMarketAssets, getMidasAccountSnapshot, setReferencePriceLookup, setTradePriceCheck, midasTradeCurrency,
+} from './store.js';
 
 // Sayfa köküne göre: JS sürüm klasöründen (v/<özet>/assets) yüklense de veri kökteki data/ klasöründedir.
 const DATA_URL = new URL('data/', document.baseURI).href;
@@ -194,7 +196,6 @@ export function addLocalMarketAssets(assets) {
   return added;
 }
 
-/** Trim account-owned histories to the active purchase cycle or remove them after a full sale. */
 /**
  * Depolama temizliği: hesaba eşitlenen ek fiyat havuzundan gereksiz kayıtları
  * siler. Silinenler: sitenin yayımlanmış verisinde zaten olan varlıkların
@@ -221,42 +222,32 @@ export function cleanupLocalMarketAssets(keepCodes = []) {
   return removed;
 }
 
-export function pruneLocalMarketAssets(activeCycleStarts = {}, closedCodes = []) {
-  const closed = new Set((closedCodes || []).map((code) => String(code).toLocaleUpperCase('tr')));
-  const current = readLocalAssets();
-  const kept = [];
-  let removed = 0, trimmed = 0;
-  for (const asset of current) {
-    const code = String(asset.code).toLocaleUpperCase('tr');
-    if (closed.has(code)) { removed += 1; continue; }
-    const startDate = activeCycleStarts[code] || asset.startDate || '';
-    const prices = startDate ? asset.prices.filter((point) => point.date >= startDate) : asset.prices;
-    if (!prices.length) { removed += 1; continue; }
-    if (prices.length !== asset.prices.length || startDate !== (asset.startDate || '')) trimmed += 1;
-    kept.push({ ...asset, code, startDate, prices });
-  }
-  if (removed || trimmed) {
+/**
+ * Tamamen satılmış varlıkların fiyat geçmişini son satış gününde bitirir (depolama küçük kalsın).
+ * Geçmiş silinmez: varlığın elde tutulduğu günlerin değeri ve listedeki adı bundan gelir.
+ * soldOn: { KOD: son satış günü }
+ */
+export function trimSoldMarketAssets(soldOn = {}) {
+  let trimmed = 0;
+  const kept = readLocalAssets().map((asset) => {
+    const end = soldOn[String(asset.code).toLocaleUpperCase('tr')];
+    const prices = end ? asset.prices.filter((point) => point.date <= end) : asset.prices;
+    if (!prices.length || prices.length === asset.prices.length) return asset;
+    trimmed += 1;
+    const next = { ...asset, prices };
+    const fund = installAssetInMemory(next);
+    const index = DB.funds.findIndex((entry) => entry.code === asset.code);
+    if (fund && index >= 0) {
+      DB.funds[index] = fund;
+      DB.byCode.set(fund.code, fund);
+    }
+    return next;
+  });
+  if (trimmed) {
     localStorage.setItem(LOCAL_ASSET_KEY, JSON.stringify(kept));
     saveMarketAssets(kept);
-    const keptCodes = new Set(kept.map((asset) => asset.code));
-    DB.funds = DB.funds.filter((fund) => !fund.localMarketData || keptCodes.has(fund.code));
-    for (const asset of current) {
-      const code = String(asset.code).toLocaleUpperCase('tr');
-      if (closed.has(code) || activeCycleStarts[code]) {
-        historyCache.delete(code);
-        pending.delete(code);
-      }
-    }
-    for (const asset of kept) {
-      const fund = installAssetInMemory(asset);
-      if (!fund) continue;
-      const index = DB.funds.findIndex((entry) => entry.code === fund.code);
-      if (index >= 0) DB.funds[index] = fund;
-      else DB.funds.push(fund);
-    }
-    DB.byCode = new Map(DB.funds.map((fund) => [fund.code, fund]));
   }
-  return { removed, trimmed };
+  return trimmed;
 }
 
 /** Bir fonun fiyat geçmişini yükler (önbelleklenir). */
@@ -399,12 +390,32 @@ export async function priceOnDate(code, iso) {
   return exactPriceAtIndex(hist, idx) ?? priceAtIndex(hist, idx);
 }
 
+/**
+ * İşlem fiyatı varlığın o günlerdeki fiyatına yakın mı? true / false; karşılaştıracak fiyat yoksa null.
+ * Kodu yanlış okunan işlem böyle bulunur (Aralık 2026: bir hissenin alışı, fiyatı çok daha düşük bir fona yazılmıştı).
+ * O günün fiyatı yoksa bilinen son fiyatla, daha gevşek karşılaştırılır.
+ */
+export function tradePriceFits(code, date, price, currency = '') {
+  if (!(price > 0) || (currency && currency !== currencyForCode(code))) return null;
+  const hist = historyCache.get(code);
+  const idx = indexForDate(date);
+  const near = hist && idx >= 0
+    ? [idx - 1, idx, idx + 1].map((k) => exactPriceAtIndex(hist, k)).filter((p) => p > 0) : [];
+  if (near.length) return near.some((p) => Math.abs(price / p - 1) <= 0.25);
+  const last = DB.byCode.get(code)?.price;
+  if (!(last > 0)) return null;
+  return price / last > 3 || price / last < 1 / 3 ? false : null;
+}
+setTradePriceCheck(tradePriceFits);
+
 export const lastIndex = () => DB.calendar.length - 1;
 export const lastDate = () => DB.calendar[DB.calendar.length - 1];
 
 /** Varlığın işlem/fiyat para birimi. ABD ETF'leri ve kripto USD, diğerleri TRY. */
 export function currencyForCode(code) {
   const meta = DB.byCode.get(code);
+  // Fiyat listesinde olmayan (ör. satılıp fiyatı artık yayımlanmayan) varlık: işlemde yazan para birimi.
+  if (!meta) return midasTradeCurrency(code) === 'USD' ? 'USD' : 'TRY';
   if (meta?.currency) return meta.currency === 'USD' ? 'USD' : 'TRY';
   return meta?.kind === 'US_ETF' || meta?.kind === 'CRYPTO' ? 'USD' : 'TRY';
 }
