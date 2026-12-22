@@ -17,6 +17,10 @@ const close = (a, b) => Math.abs(Number(a) - Number(b)) <= Math.max(1e-9, Math.a
  */
 export const samePrice = (a, b) => close(a, b) || Math.abs(Number(a) - Number(b)) <= 0.0051;
 
+/** Fiyatlar %10'dan çok mu ayrı? Aynı emrin iki okunuşunda bu, düzeltme değil okuma hatasıdır. */
+const farPrice = (a, b) => (!a.currency || !b.currency || a.currency === b.currency)
+  && Math.abs(Number(a.price) - Number(b.price)) > Math.max(0.0051, Math.max(Number(a.price), Number(b.price)) * 0.1);
+
 /** "9:58" ile "09:58:00" aynı saattir; okunamayan saat boş sayılır. */
 export function tradeSeconds(time) {
   const m = String(time || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
@@ -43,7 +47,8 @@ const RULES = [
   (s, r) => Boolean(s.sourceId) && s.sourceId === r.sourceId && typeOf(s) === typeOf(r)
     && (upper(s.code) === upper(r.code) || (s.date === r.date && close(s.units, r.units))),
   (s, r) => sameOrder(s, r) && close(s.units, r.units) && close(s.price, r.price) && sameTime(s, r),
-  // Fiyatı sonradan düzelen emir.
+  // Fiyatı sonradan düzelen emir; önce kuruşu kuruşuna uyan okunuş aranır.
+  (s, r) => sameOrder(s, r) && close(s.units, r.units) && samePrice(s.price, r.price) && sameTime(s, r),
   (s, r) => sameOrder(s, r) && close(s.units, r.units) && sameTime(s, r),
   // Saati farklı okunmuş aynı emir (okuyucunun sürümü değişince saat biçimi değişebilir).
   (s, r) => sameOrder(s, r) && close(s.units, r.units) && close(s.price, r.price),
@@ -76,6 +81,8 @@ export function fitsOtherTrades(row, trades) {
  *          matched:   [{ existing, record }] aynı işlemin kaydı ve yeni okunuşu
  *          recoded:   [{ existing, record }] kaydın kodu yanlışmış, emirdeki kod doğru
  *          misread:   [{ existing, record }] emrin kodu yanlış okunmuş, kayıttaki kod doğru (emir eklenmez)
+ *          doubtful:  [{ existing, record }] fiyatı kayıttakinden ya da aynı emrin öbür okunuşundan çok farklı satır;
+ *                     ne eklenir ne de kaydın fiyatını değiştirir (existing yoksa null)
  *          unseen:    okumada karşılığı bulunmayan kayıtlar (silinmez)
  */
 export function planMidasMerge(stored, incoming, priceFits = () => null) {
@@ -102,7 +109,40 @@ export function planMidasMerge(stored, incoming, priceFits = () => null) {
   };
   for (const rule of RULES) pairUp(rule, settleCode);
   pairUp(codeMisread, settleCode);
-  return { added: rows, matched, recoded, misread, unseen: left };
+  const doubtful = [];
+  // Kaydın fiyatı ancak kendisi o güne uymuyorsa bu kadar değişebilir.
+  const trusted = matched.filter((pair) => {
+    if (!farPrice(pair.existing, pair.record)
+      || (fits(pair.existing) === false && fits(pair.record) !== false)) return true;
+    doubtful.push(pair);
+    return false;
+  });
+  // Aynı saniye, kod, yön ve adet tek emirdir: başka fiyatla ikinci kez okunmuşsa o satır eklenmez.
+  const twin = (a, b) => a !== b && sameOrder(a, b) && close(a.units, b.units) && bothTimed(a, b)
+    && tradeSeconds(a.time) === tradeSeconds(b.time) && farPrice(a, b);
+  const known = [...matched, ...recoded, ...misread].map((pair) => pair.existing);
+  const added = rows.filter((record) => {
+    const existing = known.find((other) => twin(other, record)) || null;
+    const repeated = existing || (rows.some((other) => twin(other, record)) && fits(record) !== true);
+    if (repeated) doubtful.push({ existing, record });
+    return !repeated;
+  });
+  return { added, matched: trusted, recoded, misread, doubtful, unseen: left };
+}
+
+/**
+ * Okumanın kendisi bozuk mu (Midas sayfası değişmiş, sütunlar karışmış)? Tek tük şüpheli satır atlanır; birkaç
+ * taneyse geri kalanına da güvenilmez ve okumanın tamamı reddedilir. rows: okunan satırlar; totalMatched: okuyucu
+ * adet × fiyatı Midas'ın toplam tutarıyla doğrulayabildi mi (kriptoda ve eski okuyucuda bilgi yoktur).
+ * @returns {{ broken: boolean, doubtful: object[], unverified: object[] }}
+ */
+export function judgeRead(plan, rows = [], { crypto = false } = {}) {
+  const doubtful = (plan.doubtful || []).map((pair) => pair.record);
+  const unverified = crypto ? [] : rows.filter((row) => row.totalMatched === false && !row.partial);
+  return {
+    broken: doubtful.length >= 3 || (unverified.length >= 3 && unverified.length * 10 >= rows.length),
+    doubtful, unverified,
+  };
 }
 
 /** Saatten bağımsız işlem anahtarı: aynı gün, kod, yön ve adet. */

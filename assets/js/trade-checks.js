@@ -114,34 +114,40 @@ export function salesWithoutPurchase({ trades = [], manual = [], baselineRows = 
 
 /**
  * Emir geçmişi okumasının dökümü. report: eklentinin saydıkları (readReport); rows: okunan satırlar.
- * @returns {{ at, total, seen, missing, dropped, unread: string[], unknown: string[], partial, stoppedEarly, complete }}
+ * @returns {{ at, total, seen, missing, extra, dropped, droppedList: string[], unread: string[], unknown: string[],
+ *   partial, stoppedEarly, complete }}; okuma reddedildiyse (bkz. judgeRead) kayda broken da yazılır
  */
 export function summarizeRead({ report = null, rows = [], at = '' }) {
   const count = (value) => (Number(value) > 0 ? Number(value) : 0);
   const unread = rows.filter((row) => row.missing?.length)
     .map((row) => `${[row.date && day(row.date), row.code, row.type && (row.type === 'SAT' ? 'satış' : 'alış')].filter(Boolean).join(' ') || 'satır'} (${row.missing.join(', ')} okunamadı)`);
-  // Gösterge toplamından eksik kalan; toplam okunamadıysa sayfaların kendi eksiği.
+  // Sayfaların kendi eksiği toplamdan bağımsız sayılır: yanlış sayılmış bir satır toplamı tutturup eksiği gizlemesin.
   const short = (report?.shortPages || []).reduce((sum, page) => sum + count(page.expected - page.seen), 0);
   const read = {
     at, total: count(report?.totalOrders) || null, seen: count(report?.seenOrders),
-    missing: Math.max(count(report?.missingOrders), report?.stoppedEarly || !report?.totalOrders ? short : 0),
-    dropped: count(report?.droppedOrders), unread: unread.slice(0, 20),
+    missing: Math.max(count(report?.missingOrders), short),
+    extra: report?.totalOrders && !report.stoppedEarly ? count(report.seenOrders - report.totalOrders) : 0,
+    dropped: count(report?.droppedOrders),
+    droppedList: (report?.droppedList || []).map((order) => String(order).slice(0, 60)).slice(0, 10),
+    unread: unread.slice(0, 20),
     unknown: (report?.unknownStatuses || []).map((status) => String(status).slice(0, 60)).slice(0, 10),
     partial: rows.filter((row) => row.partial && !row.missing?.length).length,
     stoppedEarly: report?.stoppedEarly === true,
   };
-  return { ...read, complete: !read.missing && !read.dropped && !read.unread.length && !read.unknown.length };
+  return { ...read, complete: !read.missing && !read.extra && !read.dropped && !read.unread.length && !read.unknown.length };
 }
 
 /** Okumanın eksikleri, kullanıcıya gösterilecek cümlelerle. */
 export function readProblems(read) {
   if (!read || read.complete) return [];
   const again = 'Midas’ta Emir geçmişini açık bırakıp “Midas’ın Tamamını Yeniden Oku”ya bas.';
+  if (read.broken) return [`Okuma hatalıydı (${num(read.broken)} emrin fiyatı ya da tutarı tutmuyordu) ve hiçbir şey kaydedilmedi. ${again}`];
   return [
     read.missing ? `Midas ${read.total ? `${num(read.total)} emir gösteriyor, ` : ''}${num(read.missing)} emir okunamadı. ${again}` : '',
     read.unread?.length ? `Bilgisi eksik okunan emir: ${listed(read.unread)}. Bu emirler kaydedilmedi; Midas’ta bakıp elle ekle.` : '',
     read.unknown?.length ? `Tanınmayan emir durumu: ${listed(read.unknown.map((status) => `“${status}”`))}. Bu emirler kaydedilmedi; gerçekleştilerse elle ekle.` : '',
-    read.dropped ? `${num(read.dropped)} gerçekleşmiş emir, aynı saniyede verilmiş birebir aynı başka bir emirle tek sayıldı. Midas’ta iki ayrı emirse birini elle ekle.` : '',
+    read.extra ? `Midas ${num(read.total)} emir gösteriyor ama ${num(read.seen)} emir sayıldı; bir satır yanlış okunmuş olabilir. ${again}` : '',
+    read.dropped ? `${num(read.dropped)} gerçekleşmiş emir ekranda görüldü ama okunamadı${read.droppedList?.length ? `: ${listed(read.droppedList)}` : ''}. ${again} Yine gelmezse elle ekle.` : '',
   ].filter(Boolean);
 }
 
@@ -241,7 +247,7 @@ export function tradeChecks({
   if (reads.length) {
     const lacking = reads.filter(([, read]) => readProblems(read).length);
     const total = reads.map(([name, read]) => `${name}: ${read.total && !read.stoppedEarly ? `${num(read.total)} emrin hepsi` : `${num(read.seen)} emir`}`);
-    add(lacking.some(([, read]) => read.missing) ? 'error' : lacking.length ? 'warn' : 'ok', 'Son Midas okuması eksiksiz',
+    add(lacking.some(([, read]) => read.missing || read.broken || read.dropped) ? 'error' : lacking.length ? 'warn' : 'ok', 'Son Midas okuması eksiksiz',
       lacking.length ? lacking.map(([name, read]) => `${name} (${day(read.at)}): ${readProblems(read).join(' ')}`).join(' ')
         : `Okunan emir sayısı Midas’ın gösterdiği sayıyla aynı. ${total.join(' · ')}.`);
   }

@@ -10,7 +10,7 @@ import {
   recordScanTrades, recordMidasRead, trackingBaseline, trackingStart, getMidasAccountSnapshot,
 } from '../store.js';
 import { currentMidasPositions, FROZEN_FUND_CODES } from '../asset-groups.js';
-import { samePrice } from '../midas-merge.js';
+import { judgeRead, samePrice } from '../midas-merge.js';
 import { istanbulDay } from '../scan-rebuild.js';
 import { compareUnits, readProblems, salesWithoutPurchase, summarizeRead } from '../trade-checks.js';
 import { tonedSection, paginatedRows } from './common.js';
@@ -97,9 +97,36 @@ function noteRead(result, account) {
   return read;
 }
 
+/**
+ * Okuma bozuksa (bkz. judgeRead) hiçbir şey kaydedilmez, kullanıcıya kısaca söylenir. Dönen değer: reddedildi mi?
+ * Tarama kaydından ve hesap özetinden önce çağrılır.
+ */
+async function refuseBrokenRead(rows, read, account) {
+  const valid = rows.filter((row) => !row.missing?.length);
+  // Fiyatlar o günün fiyatıyla karşılaştırılır.
+  await loadHistories([...new Set(valid.map((row) => row.code).filter((code) => DB.byCode.has(code)))]);
+  const { broken, doubtful, unverified } = judgeRead(previewMidasTransactions(valid), valid, { crypto: account === 'crypto' });
+  if (!broken) return false;
+  const count = Math.max(doubtful.length, unverified.length);
+  recordMidasRead(account, { ...read, broken: count, complete: false });
+  const examples = (unverified.length ? unverified : doubtful).slice(0, 5)
+    .map((row) => `${fmtDate(row.date)} ${row.code} ${fmtUnits(row.units)} × ${money(row.price)}`).join(' · ');
+  logMidas(`OKUMA REDDEDİLDİ: ${count} emrin fiyatı ya da tutarı tutmuyor (${examples}). Hiçbir kayıt değişmedi.`);
+  let close;
+  close = openModal('Midas okuması hatalı', h('div', { class: 'stack' },
+    h('div', { class: 'notice warn' }, h('strong', {}, 'Hiçbir şey kaydedilmedi, kayıtların olduğu gibi duruyor. '),
+      `Okunan ${count} emrin fiyatı ya da tutarı tutmuyor; bu yüzden okumanın tamamı reddedildi.`),
+    h('p', {}, 'Midas sekmesini yenile (F5), Emir geçmişi’ni aç ve bir kez daha oku. Aynı uyarı yine çıkarsa Midas’ın sayfası değişmiştir, okuyucunun güncellenmesi gerekir.'),
+    h('p', { class: 'dim' }, `Örnek: ${examples}`),
+    h('div', { class: 'btn-row', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => close() }, 'Tamam'))));
+  return true;
+}
+
 /** Bu aktarım kaydedilince de sürecek eksikler: alışı bulunmayan satış, Midas'taki adetle tutmayan varlık. */
 function remainingGaps(plan) {
-  const trades = [...plan.unseen, ...plan.misread.map((pair) => pair.existing),
+  const matched = new Set(plan.matched.map((pair) => pair.existing));
+  const trades = [...plan.unseen, ...[...plan.misread, ...plan.doubtful].map((pair) => pair.existing).filter((tx) => tx && !matched.has(tx)),
     ...[...plan.matched, ...plan.recoded].map((pair) => pair.record), ...plan.added];
   const crypto = new Set((getMidasAccountSnapshot()?.cryptoPositions || []).map((position) => position.code));
   const base = {
@@ -191,6 +218,10 @@ async function showMidasPreview(rows, scan, ctx, marketErrors = {}, afterImport 
     ? h('div', { class: 'notice warn' }, h('strong', {}, 'Kodu kayıttakinden farklı okunan satırlar aktarılmayacak: '),
       plan.misread.map(({ existing, record }) => `${describe(record)} (kayıtlı: ${existing.code})`).join(' · '))
     : null;
+  const doubtfulNotice = plan.doubtful.length
+    ? h('div', { class: 'notice warn' }, h('strong', {}, 'Fiyatı tutmayan satırlar aktarılmayacak: '),
+      `${plan.doubtful.map(({ existing, record }) => `${describe(record)}${existing ? ` (kayıtlı: ${money(existing.price)})` : ''}`).join(' · ')}. Midas’a bakıp gerekirse listeden elle düzelt.`)
+    : null;
   const oddNotice = oddRows.length
     ? h('div', { class: 'notice warn' }, h('strong', {}, 'Fiyatı o günün fiyatına uymayan işlemler: '),
       `${oddRows.map(describe).join(' · ')}. Midas’taki kodla karşılaştır; yanlışsa aktarımdan sonra listeden düzelt.`)
@@ -252,7 +283,7 @@ async function showMidasPreview(rows, scan, ctx, marketErrors = {}, afterImport 
       unmatched.length ? ` ${unmatched.length} satırda işlem bilgisi eksik.` : '',
       unknownCodes.length ? ` ${unknownCodes.length} kodda fiyat geçmişi eksik.` : '',
       ' Midas’a hiçbir emir gönderilmez; işlemler bu tarayıcıda kalır.'),
-    problemNotice, gapNotice, fixNotice, recodedNotice, misreadNotice, oddNotice, unseenNotice, quoteNotice,
+    problemNotice, gapNotice, fixNotice, recodedNotice, misreadNotice, doubtfulNotice, oddNotice, unseenNotice, quoteNotice,
     readyContent,
     unmatchedContent,
     actions);
@@ -301,6 +332,7 @@ async function readMidas(ctx, button, { full = false } = {}) {
     }
     logMidas(`Midas okuyucu sürümü: ${result.extensionVersion}.`);
     const read = noteRead(result, 'stock');
+    if (await refuseBrokenRead(result.rows, read, 'stock')) return;
     // Son taramadan beri olan emirler (kapanan pozisyonlarınki dahil) aradaki günlerin düzeltmesi için saklanır.
     recordScanTrades(result.rows, 'stock');
     saveMidasAccountSnapshot({
@@ -476,6 +508,7 @@ async function readMidasCrypto(ctx, button) {
       row.price = row.currency === 'TRY' ? row.price / rate : row.price * rate;
       row.currency = asset.currency;
     }
+    if (await refuseBrokenRead(result.rows, read, 'crypto')) return;
     recordScanTrades(result.rows, 'crypto');
     const stored = addLocalMarketAssets([...assetByCode.values()]);
     logMidas(`${result.scannedPages} sayfa tarandı; ${result.rows.length} kripto emri okundu, ${stored} kripto fiyat geçmişi eşitlendi.`);

@@ -29,7 +29,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Tahvil, eurobond | `bonds.js` |
 | Vergi | `tax.js` (FIFO stopaj), `tax-report.js` (beyan sınırları) |
 | Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 görünüm) |
-| Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
+| Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme, `judgeRead`: bozuk okumayı reddetme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
 | Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları, `summarizeRead`: okumanın eksikleri); sonuç Ayarlar'da |
 | Yedek | `store.js` (`exportJSON`, `importJSON`), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
@@ -79,7 +79,10 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 - **Midas aktarımı kayıtlı işlemi silmez.** Satılan ya da fiyatı bulunamayan varlığın işlemleri de durur; silinirse satışın kârı/zararı
   kaybolur. Kayıt yalnızca kullanıcı isterse silinir. Midas satırlarında emir kimliği yoktur; eşleştirme gün, kod, adet, fiyat ve saatledir.
 - **Okuyucu hiçbir emri sessizce atlamaz.** Görülen emir sayısı Midas'ın sayfa göstergesiyle karşılaştırılır; eksik, tanınmayan ya da okunamayan
-  satır `readReport` ile bildirilir. Kısmi emirde Durum'daki gerçekleşen adet alınır. Fiyat, kuruşa yuvarlı sütundan değil Toplam ÷ adetten bulunur.
+  satır `readReport` ile bildirilir. Kısmi emirde Durum'daki gerçekleşen adet alınır. Fiyat, kuruşa yuvarlı sütundan değil Toplam ÷ adetten bulunur;
+  Toplam ancak adet × gösterilen fiyatla uyuşuyorsa kullanılır.
+- **Bozuk okuma kaydı değiştiremez.** Fiyatı kayıttakinden %10'dan çok ayrılan satır atlanır; üç ya da daha çoksa (`judgeRead`) okumanın
+  tamamı, tarama kaydı ve hesap özeti dahil, yazılmaz. Eklenti değişince Midas'ın satırı iç içe kutulardan oluşan hâliyle de denenir.
 - `store-*.js` dosyaları `createX(store)` biçimindedir; modül düzeyinde durum tutma, testler her cihaza ayrı durum kurar.
 - Aynı gün alım satımda saat yoksa alış satıştan önce sayılır. Hafta sonu değeri cumaya yazılır. Takip başlangıcından önceki veri gösterilmez.
 - Tahvil değeri iki ödeme arasında sabittir; alış para girişi, kupon para çıkışı sayılır (`bonds.js` başındaki açıklama).

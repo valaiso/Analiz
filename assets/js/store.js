@@ -362,7 +362,7 @@ export function previewMidasTransactions(rows) {
 export function addMidasTransactions(rows) {
   const plan = previewMidasTransactions(rows);
   const superseded = [];
-  let skipped = plan.skipped + plan.misread.length;
+  let skipped = plan.skipped + plan.misread.length + plan.doubtful.length;
   for (const { existing, record } of [...plan.matched, ...plan.recoded]) {
     const next = {
       ...record, id: existing.id, profile: existing.profile, note: existing.note || record.note,
