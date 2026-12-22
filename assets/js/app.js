@@ -10,6 +10,7 @@ import {
 } from './store.js';
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
 import { holidayName } from './holidays.js';
+import { createFormGuard } from './form-guard.js';
 import { lastDataChecks } from './verify.js';
 import { syncPushSubscription, initPushButton } from './push.js';
 import { needsIntradayQuote } from './asset-groups.js';
@@ -38,7 +39,10 @@ const VIEWS = {
 const app = $('#app');
 let currentView = 'panel';
 let prefillCode = null;
+let drawnPrefill = null;
 let rendering = false;
+let redrawWaiting = false;
+const formGuard = createFormGuard(app);
 let sessionUser = null;
 let cloudReady = false;
 let applyingCloudState = false;
@@ -254,7 +258,7 @@ async function enqueueCloudSave() {
   try {
     await saveQueue;
     // Başka cihazdan gelen kayıt eklendiyse ekran yenilenir.
-    if (adopted) await render();
+    if (adopted) await renderInBackground();
   } catch (error) {
     console.error('Bulut eşitleme hatası', error);
     toast('Cihaza kaydedildi; buluta eşitlenemedi. İnterneti kontrol et.');
@@ -272,6 +276,8 @@ function scheduleCloudSave() {
 
 async function pullCloudChanges() {
   if (!sessionUser || !cloudReady || document.visibilityState === 'hidden' || saveTimer) return;
+  // Form doluyken ertelenen çizim, form boşalınca yapılır.
+  if (redrawWaiting) await renderInBackground({ preserveScroll: true });
   try {
     const remote = await readCloudState(sessionUser.id);
     if (!remote) return;
@@ -279,7 +285,7 @@ async function pullCloudChanges() {
       lastCloudUpdatedAt = remote.updated_at;
       // Bu cihazda buluttakinden yeni kayıt kaldıysa (ör. eski bir yazım onu silmişse) geri yazılır.
       if (applyCloudState(remote.state_json)) scheduleCloudSave();
-      await render();
+      await renderInBackground();
     }
   } catch (error) {
     console.warn('Bulut verisi kontrol edilemedi', error);
@@ -478,7 +484,7 @@ async function refreshIntradayQuotes() {
     }
     if (Object.keys(received).length && saveMidasLiveQuotes(received)) {
       updateQuoteTimestamp();
-      await render({ preserveScroll: true });
+      await renderInBackground({ preserveScroll: true });
       return true;
     }
   } catch {
@@ -502,7 +508,7 @@ async function refresh() {
     await render({ runChecks: true });
     // Yenile canlı hisse / ETF / kripto fiyatlarını da çeker (telefonda sunucudan)
     const gotQuotes = await refreshIntradayQuotes();
-    if (gotQuotes && currentView !== 'panel') await render({ preserveScroll: true, runChecks: true });
+    if (gotQuotes && currentView !== 'panel') await renderInBackground({ preserveScroll: true, runChecks: true });
     // Taze veriyle panel yeniden çizildi; veri kontrolü de yeniden çalıştı.
     const checks = lastDataChecks();
     const problems = checks ? checks.checks.filter((c) => c.status !== 'ok') : [];
@@ -568,9 +574,25 @@ function todayInIstanbul() {
 
 /* -------------------------------------------------------------------- çizim */
 
-async function render({ preserveScroll = false, runChecks = false } = {}) {
+/**
+ * Kullanıcı istemeden yapılan çizim (dakikalık fiyat, başka cihazdan gelen kayıt). Formda yarım kalmış
+ * yazı varsa sayfa olduğu gibi kalır. Panel her zaman çizilir: fiyatlar orada canlıdır ve alanlarının
+ * taslağı zaten saklanır.
+ */
+async function renderInBackground(options = {}) {
+  if (currentView !== 'panel' && formGuard.busy()) {
+    redrawWaiting = true;
+    return;
+  }
+  await render({ ...options, background: true });
+}
+
+async function render({ preserveScroll = false, runChecks = false, background = false } = {}) {
   if (rendering || !cloudReady) return;
   rendering = true;
+  redrawWaiting = false;
+  // Fon detayından seçilip gelinen kod, kullanıcı istemeden yapılan çizimde de formda kalır.
+  if (!background) drawnPrefill = prefillCode;
   applyTheme(); // başka cihazda seçilen tema eşitlemeyle gelmiş olabilir
   updateQuoteTimestamp();
   const previousScrollY = window.scrollY;
@@ -580,7 +602,7 @@ async function render({ preserveScroll = false, runChecks = false } = {}) {
       navigate,
       refresh: () => { render(); },
       showFund: (code) => showFundDetail(code, ctx),
-      prefill: prefillCode,
+      prefill: drawnPrefill,
       accountEmail: sessionUser?.email || '',
       changeAccount: signOutFromAccount,
     };
@@ -677,6 +699,8 @@ boot();
 async function checkSiteVersion() {
   const current = (import.meta.url.match(/\/v\/([0-9a-f]+)\/assets\//) || [])[1];
   if (!current || document.visibilityState === 'hidden') return;
+  // Yarım kalmış form ya da açık pencere varken sayfa yeniden açılmaz; sonraki kontrolde açılır.
+  if (formGuard.busy() || !$('#modalRoot').hidden) return;
   try {
     const response = await fetch(`${location.origin}${location.pathname}?sv=${Date.now()}`, { cache: 'no-store' });
     if (!response.ok) return;

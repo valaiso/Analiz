@@ -5,6 +5,9 @@ Supabase'deki her bildirim aboneliği için kullanıcının son Midas pozisyonla
 Yahoo Finance'ın güncel fiyatı ve önceki kapanışı, fonlar için sitenin son
 TEFAS fiyatı ve günlük değişimi kullanılır. Bildirim Web Push ile gönderilir.
 
+Resmî tatillerde bildirim gitmez. Bir varlığın değişimi yalnızca fiyatı bugüne aitse sayılır: o gün
+borsası kapalıysa (ör. ABD tatili) ya da TEFAS fiyatı gelmediyse önceki günün değişimi tekrarlanmaz.
+
 Ortam değişkenleri: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, VAPID_PRIVATE_KEY (PEM).
 """
 from __future__ import annotations
@@ -16,9 +19,12 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from zoneinfo import ZoneInfo
 
 import requests
 from pywebpush import WebPushException, webpush
+
+from market_holidays import holiday_name
 
 SITE_URL = "https://valaiso.github.io/Analiz"
 # VAPID iletişim adresi mailto: olmalı; kişisel e-posta yerine GitHub noreply adresi.
@@ -62,8 +68,21 @@ def supabase_delete_subscription(endpoint: str) -> None:
 _quote_cache: dict[str, tuple[float, float] | None] = {}
 
 
+def quote_is_from_today(meta: dict, now: dt.datetime | None = None) -> bool:
+    """Son işlem, borsanın kendi saatine göre bugün mü? Saat bilgisi yoksa bugün sayılır."""
+    stamp = meta.get("regularMarketTime")
+    if not stamp:
+        return True
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        zone = ZoneInfo(str(meta.get("exchangeTimezoneName") or "UTC"))
+    except (KeyError, ValueError):
+        zone = dt.timezone.utc
+    return dt.datetime.fromtimestamp(float(stamp), zone).date() >= now.astimezone(zone).date()
+
+
 def yahoo_quote(ticker: str) -> tuple[float, float] | None:
-    """(güncel fiyat, önceki kapanış) ya da None."""
+    """(güncel fiyat, önceki kapanış) ya da None. Borsa bugün açılmadıysa ikisi aynıdır (değişim 0)."""
     if ticker in _quote_cache:
         return _quote_cache[ticker]
     result = None
@@ -78,7 +97,7 @@ def yahoo_quote(ticker: str) -> tuple[float, float] | None:
             price = meta.get("regularMarketPrice")
             prev = meta.get("chartPreviousClose") or meta.get("previousClose")
             if price and prev and price > 0 and prev > 0:
-                result = (float(price), float(prev))
+                result = (float(price), float(prev) if quote_is_from_today(meta) else float(price))
             break
         except requests.RequestException:
             time.sleep(2 * (attempt + 1))
@@ -118,6 +137,13 @@ def save_daily_value(user_id: str, day: str, value: float) -> bool:
     except requests.RequestException as error:
         print(f"  günlük değer kaydedilemedi: {type(error).__name__}")
         return False
+
+
+def cash_is_current(state: dict, cloud: dict) -> bool:
+    """Hesaptaki nakit, pozisyonlarla aynı Midas taramasından mı? Yatırım hesabı hiç taranmadıysa nakit de yoktur."""
+    scan = str(cloud.get("stockCapturedAt") or "")
+    keys = ((state.get("pushTotals") or {}).get("scanKey"), (state.get("midasScanCash") or {}).get("key"))
+    return not scan or any(str(key or "").split("|")[0] == scan for key in keys)
 
 
 def cash_now(state: dict, cloud: dict, usd_now: float) -> float:
@@ -162,10 +188,11 @@ def bonds_now(state: dict, day: str, rates: dict) -> tuple[float, list[str]]:
     return total, sorted(set(missing))
 
 
-def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str], dict, float, float]:
+def portfolio_change(cloud: dict, funds: dict, today: str) -> tuple[float, float, list[str], dict, float, float]:
     """(şimdiki değer, önceki değer, fiyatı bulunamayan kodlar, grup kırılımı, tasfiyedeki değer, USD/TRY) — ₺.
 
     Tasfiyedeki fonlar (THF, TP2) değere ve günlük değişime katılmaz; değerleri ayrıca döner.
+    Fonun değişimi yalnızca TEFAS fiyatı bugüne (today, YYYY-AA-GG) aitse sayılır.
     """
     usd = yahoo_quote("USDTRY=X")
     if not usd:
@@ -203,7 +230,8 @@ def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str],
             if price <= 0:
                 missing.append(code)
                 continue
-            chg = 0.0 if code in NO_DAILY_CHANGE or stale else float(meta.get("chg") or 0)
+            from_today = not stale and str(meta.get("date") or "") == today
+            chg = float(meta.get("chg") or 0) if from_today else 0.0
             add(units, price, price / (1 + chg / 100), "TRY", "Fon")
             continue
         ticker = code if currency == "USD" or kind.startswith("US_") else f"{code}.IS"
@@ -225,10 +253,20 @@ def portfolio_change(cloud: dict, funds: dict) -> tuple[float, float, list[str],
     return now_total, prev_total, missing, groups, frozen_total, usd_now
 
 
+def today_tr() -> str:
+    """Türkiye'de bugünün tarihi (YYYY-AA-GG)."""
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date().isoformat()
+
+
 def main() -> int:
     force = os.environ.get("FORCE_SEND") == "true"  # elle deneme: hafta sonu ve saat beklenmez
     if not force and dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).weekday() >= 5:
         print("Hafta sonu; bildirim yok")
+        return 0
+    today = today_tr()
+    holiday = holiday_name(today)
+    if not force and holiday:
+        print(f"Resmî tatil ({holiday}); bildirim yok")
         return 0
     # Gönderim penceresi 12:00–21:00 (TR). GitHub sırası saatlerce gecikip bir yedek
     # çalışmayı gece yarısından sonra başlatırsa (19.10'da 00:15'te oldu) o iş bir önceki
@@ -261,27 +299,29 @@ def main() -> int:
             print(f"{user_id[:8]}: {user_subs} cihaz aboneliği var ama hesapta Midas pozisyonu yok; "
                   "siteyi Midas verisinin olduğu bilgisayarda bir kez açın")
             continue
-        now_total, prev_total, missing, groups, frozen_total, usd_now = portfolio_change(cloud, funds)
+        now_total, prev_total, missing, groups, frozen_total, usd_now = portfolio_change(cloud, funds, today)
         if prev_total <= 0:
             continue
         # Günün değeri sunucuda da kaydedilir (site açılmasa bile grafikte gün eksik kalmasın).
         # Sitedeki toplamla aynı olsun diye son Midas taramasındaki nakit/takas eklenir.
-        # Tüm pozisyonların fiyatı bulunduysa kaydedilir; eksik fiyatla yanlış değer yazılmaz.
+        # Tüm pozisyonların fiyatı bulunduysa kaydedilir; eksik fiyatla yanlış değer yazılmaz. Nakit başka bir
+        # taramadansa da yazılmaz: arada alım yapıldıysa harcanan para hem nakitte hem varlıkta sayılırdı.
+        user_state = state_by_user.get(user_id) or {}
+        cash = cash_now(user_state, cloud, usd_now)
         if not force and not missing:
-            cash = float(((state_by_user.get(user_id) or {}).get("midasScanCash") or {}).get("cash") or 0)
-            today_tr = dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date().isoformat()
-            if save_daily_value(user_id, today_tr, now_total + cash):
-                print(f"{user_id[:8]}: günlük değer kaydedildi ({today_tr})")
+            if not cash_is_current(user_state, cloud):
+                print(f"{user_id[:8]}: nakit son taramadan değil, günlük değer kaydedilmedi; "
+                      "taramadan sonra Panel bir kez açılmalı")
+            elif save_daily_value(user_id, today, now_total + cash):
+                print(f"{user_id[:8]}: günlük değer kaydedildi ({today})")
         change = now_total - prev_total
         pct = change / prev_total * 100
         up = change >= 0
         sign = "+" if up else "−"
         # Toplam paneldeki gibi: pozisyonlar (tasfiyedekiler hariç) + nakit (TL + dolar) + bankadaki tahviller.
-        user_state = state_by_user.get(user_id) or {}
-        today_tr = dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date().isoformat()
-        bonds_total, fx_missing = bonds_now(user_state, today_tr, {
+        bonds_total, fx_missing = bonds_now(user_state, today, {
             "TRY": 1.0, "USD": usd_now, "EUR": lambda: (yahoo_quote("EURTRY=X") or (None,))[0]})
-        total = now_total + cash_now(user_state, cloud, usd_now) + bonds_total
+        total = now_total + cash + bonds_total
         not_found = missing + fx_missing
         payload = {
             "title": f"{'🟢' if up else '🔴'} Portföy bugün {sign}%{fmt_tr(pct)} {'arttı' if up else 'düştü'}",
