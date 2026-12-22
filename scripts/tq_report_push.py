@@ -70,31 +70,34 @@ def mail_ok(today: dt.date) -> bool | str | None:
 
 
 def message(kind: str, slot: str, today: dt.date) -> dict:
-    month = MONTHS[(today.month - 2) % 12]  # biten ay
+    # Kalıp (TEFAS Quant rapor ailesi): başlık "{konu} {durum}" (≤ 45 karakter, uygulama adı yok), gövde dönemi ay ve
+    # yılıyla adlandırır, resmî kip; saat "18.00".
+    ended = today.replace(day=1) - dt.timedelta(days=1)  # biten ay (Ocak'ta önceki yılın Aralık'ı)
+    period = f"{MONTHS[ended.month - 1]} {ended.year}"
+    reports = f"{period} Model Performans ve Kişisel Portföy raporları"
     if kind == "hatirlatma":
         nxt = today + dt.timedelta(days=1)
-        return {"title": "Hatırlatma: Raporlarınız yarın gönderilecek",
-                "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız yarın "
-                        f"({nxt.day} {MONTHS[nxt.month - 1]}) saat 18:00'e kadar e-posta adresinize gönderilecektir."}
-    if slot == "sabah":
-        return {"title": "Bugün raporlarınız gönderilecek",
-                "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız bugün saat 18:00'e kadar "
+        return {"title": "Aylık raporlar yarın gönderilecek",
+                "body": f"{reports} {nxt.day} {MONTHS[nxt.month - 1]} günü saat 18.00'e kadar "
                         "e-posta adresinize gönderilecektir."}
+    if slot == "sabah":
+        return {"title": "Aylık raporlar bugün gönderilecek",
+                "body": f"{reports} bugün saat 18.00'e kadar e-posta adresinize gönderilecektir."}
     ok = mail_ok(today)
     if ok is False:
-        return {"title": "Rapor gönderiminde sorun oluştu",
-                "body": f"{month} ayına ait raporlarınız e-postayla gönderilemedi. Raporları TEFAS Quant'ta "
-                        "inceleyebilirsiniz; gönderim kaydı GitHub Actions üzerinde kontrol edilmelidir."}
+        return {"title": "Aylık raporlar gönderilemedi",
+                "body": f"{period} raporları e-postayla gönderilemedi. Raporlar sitede görüntülenebilir; "
+                        "gönderim kaydı GitHub Actions'ta kontrol edilmelidir."}
     if ok == "ertelendi":
-        return {"title": "Raporlarınız yarın gönderilecek",
-                "body": f"{month} ayı TÜFE'si henüz yayımlanmadığı için raporlarınız ertelendi; TÜFE açıklanınca "
-                        "(en geç ayın 5'inde) e-posta adresinize gönderilecektir."}
+        last = today.replace(day=5)  # TÜFE yine gelmezse 5'inde beklemeden gider (monthly-report.yml)
+        return {"title": "Aylık raporların gönderimi ertelendi",
+                "body": f"{period} TÜFE verisi henüz yayımlanmadığından gönderim ertelenmiştir. Raporlar, veri "
+                        f"açıklanınca (en geç {last.day} {MONTHS[last.month - 1]}) gönderilecektir."}
     if ok is None:
-        return {"title": "Raporlarınız gönderiliyor",
-                "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız hazırlanmaktadır ve kısa süre "
-                        "içinde e-posta adresinize ulaşacaktır."}
-    return {"title": "Raporlarınız gönderildi",
-            "body": f"{month} ayına ait Portföy ve Model Performans raporlarınız e-posta adresinize gönderilmiştir."}
+        return {"title": "Aylık raporlar hazırlanıyor",
+                "body": f"{reports} hazırlanmaktadır; kısa süre içinde e-posta adresinize ulaşacaktır."}
+    return {"title": "Aylık raporlar gönderildi",
+            "body": f"{reports} e-posta adresinize gönderilmiştir."}
 
 
 def supabase(method: str, params: dict) -> requests.Response:
