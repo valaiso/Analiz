@@ -1,6 +1,8 @@
 // Salt DOM okuma: mevcut Atlas oturumunu kullanır, ağ çağrısı/emir göndermez.
 const TRADE_WORDS = /alış|alım|satış|satım|buy|sell/i;
 const GENERIC_CRYPTO_CODES = new Set(['KRIPTO', 'CRYPTO', 'COIN', 'COINS']);
+/** Güvenlik sınırı; aşılırsa okuma eksik bildirilir. */
+const MAX_ORDERS = 20000;
 const DATE_WORDS = /(?:\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|(?:^|\s)\d{1,2}\s+(?:oca(?:k)?|şub(?:at)?|sub(?:at)?|mar(?:t)?|nis(?:an)?|may(?:ıs|is)?|haz(?:iran)?|tem(?:muz)?|ağu(?:stos)?|agu(?:stos)?|eyl(?:ül|ul)?|eki(?:m)?|kas(?:ım|im)?|ara(?:lık|lik)?)(?:\s+\d{4})?\b)/iu;
 
 function isVisible(element) {
@@ -37,19 +39,33 @@ function directCells(row) {
   return directCellElements(row).map(textOf);
 }
 
+/**
+ * Kısmen gerçekleşen emir: "750/1.000 Kısmi gerçekleşti" → { filled: 750, ordered: 1000 }. Kalanı iptal
+ * edilmiş ya da hâlâ bekliyor olsa da gerçekleşen kısım bir işlemdir. Kısmi değilse null; adet yazmıyorsa filled null.
+ */
+function partialFill(status) {
+  const value = String(status || '').toLocaleLowerCase('tr');
+  if (!/kısmi|kismi|partial/.test(value)) return null;
+  const match = value.match(/(\d[\d.,]*)\s*\/\s*(\d[\d.,]*)/);
+  return { filled: match ? parseQuantity(match[1]) : null, ordered: match ? parseQuantity(match[2]) : null };
+}
+
 function executedStatus(status) {
   const value = String(status || '').toLocaleLowerCase('tr');
-  if (/bekliyor|[iİ]ptal|kısmi|kismi|reddedildi/.test(value)) return false;
+  const partial = partialFill(status);
+  if (partial) return partial.filled !== 0;
+  if (/bekliyor|[iİ]ptal|reddedildi|gerçekleşme|tamamlanma/.test(value)) return false;
   return /gerçekleş|tamamlan|filled|executed/.test(value);
 }
 
 function statusCategory(status) {
   const value = String(status || '').toLocaleLowerCase('tr');
   if (!value) return 'boş';
-  if (/bekliyor/.test(value)) return 'bekliyor';
-  if (/iptal/.test(value)) return 'iptal';
-  if (/kısmi|kismi/.test(value)) return 'kısmi';
-  if (/reddedildi/.test(value)) return 'reddedildi';
+  if (/kısmi|kismi|partial/.test(value)) return 'kısmi';
+  if (/bekliyor|bekleyen|açık|iletildi|pending|open/.test(value)) return 'bekliyor';
+  if (/iptal|cancel/.test(value)) return 'iptal';
+  if (/reddedildi|başarısız|gerçekleşme|tamamlanma|reject|fail/.test(value)) return 'reddedildi';
+  if (/süresi\s+dol|expired/.test(value)) return 'süresi doldu';
   if (/gerçekleş|tamamlan|filled|executed/.test(value)) return 'tamamlandı';
   return 'diğer';
 }
@@ -565,16 +581,21 @@ function assetCodeAtRow(root, rowElement, headerItem, allowStablecoins = false) 
   return excluded.has(code) ? '' : code;
 }
 
+/**
+ * Emrin işlem yönü yazan hücresi; varlık kodu bu hücrenin hizasından okunur. Satır tarih VE saatle aranır:
+ * farklı günlerde aynı saatte verilmiş iki emir (ör. 3 Mar ve 9 Nis, 10:15:20) karışırsa birinin kodu
+ * öbürüne yazılır.
+ */
 function compactOrderAnchor(root, sideText, dateText) {
   const side = String(sideText || '').trim().toLocaleLowerCase('tr');
-  const time = String(dateText || '').match(/\b\d{1,2}:\d{2}:\d{2}\b/)?.[0] || '';
+  const stamp = String(dateText || '').replace(/\s+/g, ' ').trim();
   const sides = [...root.querySelectorAll('*')]
     .filter((node) => isVisible(node) && textOf(node).toLocaleLowerCase('tr') === side)
     .map((node) => ({ node, box: node.getBoundingClientRect() }))
     .filter(({ box }) => box.height > 0 && box.height <= 32);
   const dates = [...root.querySelectorAll('*')]
     .filter((node) => isVisible(node) && DATE_WORDS.test(textOf(node))
-      && (!time || textOf(node).includes(time)))
+      && (!stamp || textOf(node).includes(stamp)))
     .map((node) => ({ node, box: node.getBoundingClientRect() }))
     .filter(({ box }) => box.height > 0 && box.height <= 40);
   let best = null;
@@ -647,6 +668,117 @@ function isCryptoHistoryHeading(heading) {
     if (/kripto|crypto/i.test(`${aria} ${textOf(node)}`) && textOf(node).length < 2600) return true;
   }
   return /kripto|crypto/i.test(location.href);
+}
+
+/**
+ * Ekranda görülen emrin izi: tarih, saat ve yön. Aynı satır iki yoldan okunsa da (satır kutusu, ekran konumu) tek
+ * sayılır; aynı saniyede verilmiş iki emir ekrandaki yüksekliğiyle ayrılır. Göstergedeki satır sayısıyla karşılaştırılır.
+ */
+function noteOrder(scanStats, cells, columns, box) {
+  if (!scanStats.pageOrders || !(box.height > 0) || box.height > 80) return;
+  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+  const date = clean(cells[columns.date]);
+  const base = [date.match(DATE_WORDS)?.[0].trim() || '', date.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '',
+    /satış|satım|sell/i.test(clean(cells[columns.side])) ? 'SAT' : 'AL'].join('|').toLocaleLowerCase('tr');
+  const y = (box.top + box.bottom) / 2;
+  const heights = scanStats.orderHeights.get(base) || [];
+  let index = heights.findIndex((value) => Math.abs(value - y) <= 14);
+  if (index < 0) { index = heights.length; scanStats.orderHeights.set(base, [...heights, y]); }
+  const mark = `${base}|${index}`;
+  const units = clean(cells[columns.units]);
+  const known = scanStats.pageOrders.get(mark);
+  if (!known) scanStats.pageOrders.set(mark, { status: clean(cells[columns.status]), units: /^[\d.,]+$/.test(units) ? units : '' });
+  else if (!known.units && /^[\d.,]+$/.test(units)) known.units = units;
+}
+
+/** Aynı izin iki farklı emri mi (aynı saniyede verilmiş, adedi başka)? Adet okunamadıysa aynı emir sayılır. */
+const sameOrder = (a, b) => !a.units || !b.units || a.units === b.units;
+
+/** Emri bütün sayfaların listesine ekler; aynı saniyede verilip başka sayfada duran farklı emir ayrı sayılır. */
+function addSeenOrder(seen, mark, order) {
+  let key = mark;
+  while (seen.has(key) && !sameOrder(seen.get(key), order)) key += '+';
+  seen.set(key, order);
+}
+
+/** Sayfa göstergesi ("51-100 / 201") → { from, to, total }; yoksa null. */
+function pageRange(label) {
+  const match = String(label || '').match(/^(\d+)\s*[-–]\s*(\d+)\s*\/\s*(\d+)$/);
+  if (!match) return null;
+  const [from, to, total] = match.slice(1).map(Number);
+  return to >= from && total >= to ? { from, to, total } : null;
+}
+
+/**
+ * Sayfa değişene kadar, en çok ms kadar bekler. Okuma sürerken Midas sekmesi arka plandadır; tarayıcı orada
+ * zamanlayıcıları saniyede (uzun süre arkada kaldıysa dakikada) bire düşürür, DOM değişikliği ise hemen haber verilir.
+ */
+function waitForChange(ms) {
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => done());
+    const timer = setTimeout(() => done(), ms);
+    function done() { observer.disconnect(); clearTimeout(timer); resolve(); }
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+  });
+}
+
+/** Emir satırlarını içinde kaydıran kutu (yoksa null). */
+function orderScroller(root) {
+  const anchor = [...root.querySelectorAll('span, div, p, time, td')]
+    .find((node) => isVisible(node) && textOf(node).length < 40 && DATE_WORDS.test(textOf(node)));
+  for (let node = anchor?.parentElement; node && node !== document.body; node = node.parentElement) {
+    if (node.scrollHeight > node.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return null;
+}
+
+/**
+ * Bir sayfanın emirlerini okur ve göstergedeki satır sayısıyla karşılaştırır. Eksikse sayfa henüz çizilmemiş
+ * ya da yalnızca görünen satırlar çizilmiş olabilir: bekleyip, sonra tabloyu kaydırıp yeniden okunur.
+ * previous: önceki sayfanın emirleri; ok tıklanınca gösterge satırlardan önce değişebilir, eski satırlar okunmasın.
+ * Döner: { rows, orders: Map(iz → { status, units }), expected, label }
+ */
+async function readOrderPage(root, scanStats, cryptoOnly, previous = null) {
+  const label = paginationState('next', root)?.label || '';
+  const range = pageRange(label);
+  const expected = range ? range.to - range.from + 1 : null;
+  const rows = new Map();
+  const orders = new Map();
+  // Sayfa sayfa hiç tamamlanmıyorsa (tablo beklenmedik biçimdeyse) her sayfada uzun uzun beklenmez.
+  const patience = scanStats.incompletePages >= 3 ? 1000 : 3000;
+  const readOnce = (acceptSame = false) => {
+    scanStats.pageOrders = new Map();
+    scanStats.orderHeights = new Map();
+    const found = candidateElements(root, scanStats, cryptoOnly);
+    const stale = previous?.size && scanStats.pageOrders.size
+      && [...scanStats.pageOrders].every(([mark, order]) => previous.has(mark) && sameOrder(previous.get(mark), order));
+    if (stale && !acceptSame) return false;
+    for (const row of found) rows.set(row.sourceId || row.text.replace(/\s+/g, ' ').trim(), row);
+    for (const [mark, order] of scanStats.pageOrders) orders.set(mark, order);
+    return true;
+  };
+  const complete = () => orders.size > 0 && (expected === null || orders.size >= expected);
+  const startedAt = Date.now();
+  for (;;) {
+    const lastTry = Date.now() - startedAt >= patience;
+    if (readOnce(lastTry) && complete()) break;
+    if (lastTry || (expected === null && orders.size)) break;
+    await waitForChange(250);
+  }
+  const scroller = complete() ? null : orderScroller(root);
+  if (scroller) {
+    const start = scroller.scrollTop;
+    for (let top = 0; top < scroller.scrollHeight && !complete(); top += Math.max(80, scroller.clientHeight * 0.5)) {
+      scroller.scrollTop = top;
+      // Arka plandaki sekmede tarayıcı kaydırma olayını göndermez; tablo yeni satırları çizsin diye elle gönderilir.
+      scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+      await waitForChange(150);
+      readOnce(true);
+    }
+    scroller.scrollTop = start;
+  }
+  if (!complete()) scanStats.incompletePages = (scanStats.incompletePages || 0) + 1;
+  return { rows, orders, expected, label, range };
 }
 
 function candidateElements(root, scanStats, cryptoOnly = false) {
@@ -739,15 +871,17 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
     }
     if (scanStats) scanStats.tradeDateMatches += 1;
     const status = cells[columns.status] || '';
+    if (scanStats) noteOrder(scanStats, cells, columns, (matchedContainer || element).getBoundingClientRect());
     if (scanStats) {
       const category = statusCategory(status);
       scanStats.statuses[category] = (scanStats.statuses[category] || 0) + 1;
       if (executedStatus(status)) scanStats.completedStatuses += 1;
     }
-    // Yalnızca açıkça tamamlanan işlemleri içe aktar; bekleyen/iptal/kısmi emirleri atla.
+    // Yalnızca gerçekleşen (kısmen de olsa) işlemler alınır; bekleyen, iptal ve süresi dolan emirler atlanır.
     if (!executedStatus(status)) continue;
     const text = cells.join('\n');
-    const rowAnchor = compactOrderAnchor(root, cells[columns.side], cells[columns.date])
+    const rowAnchor = compactOrderAnchor(matchedContainer || element, cells[columns.side], cells[columns.date])
+      || compactOrderAnchor(root, cells[columns.side], cells[columns.date])
       || (matchedContainer && matchedContainer.getBoundingClientRect().height <= 80 ? matchedContainer : element);
     const assetToken = assetTokenAtRow(root, rowAnchor,
       columns.code >= 0 ? headerItems[columns.code] : undefined);
@@ -795,6 +929,7 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
     const dateText = aligned[columns.date] || '';
     if (!TRADE_WORDS.test(sideText) || !DATE_WORDS.test(dateText)) continue;
     const status = aligned[columns.status] || '';
+    if (scanStats) noteOrder(scanStats, aligned, columns, sideToken.box);
     if (!executedStatus(status)) continue;
     const text = aligned.join('\n');
     const assetToken = assetTokenAtRow(root, sideToken.node,
@@ -818,7 +953,7 @@ function candidateElements(root, scanStats, cryptoOnly = false) {
       }
     }
   }
-  return [...uniqueRows.values()].slice(0, 500);
+  return [...uniqueRows.values()].slice(0, MAX_ORDERS);
 }
 
 function historyDiagnostics(root) {
@@ -943,97 +1078,120 @@ async function collectCompletedHistory(cryptoOnly = false, stopBefore = '') {
   const start = paginationState('prev', root)?.label || '';
   let pageCount = 0;
   let paginationStop = '';
+  const seenOrders = new Map();       // bütün sayfalardaki emirlerin izi → { status, units }
+  const readStart = Date.now();
+  const shortPages = new Map();       // gösterge → { page, expected, seen }: satırı eksik okunan sayfalar
+  let totalOrders = null;
+
+  const clickPager = async (direction) => {
+    const control = paginationState(direction, root);
+    if (!control?.button || control.disabled) return { moved: false, control };
+    control.button.click();
+    for (const startedAt = Date.now(); Date.now() - startedAt < 6000;) {
+      const current = paginationState(direction, root);
+      if (current?.label && current.label !== control.label) return { moved: true, control };
+      await waitForChange(100);
+    }
+    return { moved: false, control, stuck: true };
+  };
+  const toFirstPage = async () => {
+    let count = 0;
+    while (count < 2000) {
+      const step = await clickPager('prev');
+      if (step.stuck) paginationStop = 'Önceki ok tıklandı fakat başlangıç sayfasına dönüşte gösterge değişmedi.';
+      if (!step.moved) break;
+      count += 1;
+    }
+    return count;
+  };
 
   // Kullanıcı son sayfada bırakmış olsa bile taramayı en baştan yap.
-  let initialBackCount = 0;
-  while (initialBackCount < 300) {
-    const previous = paginationState('prev', root);
-    if (!previous?.button || previous.disabled) break;
-    const oldLabel = previous.label;
-    previous.button.click();
-    let changed = false;
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      await wait(100);
-      if (paginationState('prev', root)?.label !== oldLabel) { changed = true; break; }
-    }
-    if (!changed) { paginationStop = 'Önceki ok tıklandı fakat başlangıç sayfasına dönüşte gösterge değişmedi.'; break; }
-    initialBackCount += 1;
-  }
+  const initialBackCount = await toFirstPage();
 
   // Midas bazı hesaplarda yüzlerce emri 5'li sayfalarda gösteriyor. Yalnızca
   // emir tablosunun sayfa okunu kullanarak ilerle; alım/satım kontrollerine dokunma.
-  let newestFirst = null;
-  let previousPage = null;
   let stoppedEarly = false;
-  while (pageCount < 300) {
-    const pageRows = candidateElements(root, scanStats, cryptoOnly);
-    for (const row of pageRows) {
-      const key = row.sourceId || row.text.replace(/\s+/g, ' ').trim();
-      if (key) collected.set(key, row);
-    }
+  const readAllPages = async () => {
+    let newestFirst = null;
+    let previousPage = null;
+    let previousOrders = null;
+    pageCount = 0;
+    while (pageCount < 2000) {
+      const page = await readOrderPage(root, scanStats, cryptoOnly, previousOrders);
+      previousOrders = page.orders;
+      for (const [key, row] of page.rows) if (key) collected.set(key, row);
+      for (const [mark, order] of page.orders) addSeenOrder(seenOrders, mark, order);
+      if (page.range) totalOrders = page.range.total;
+      if (page.expected !== null) {
+        if (page.orders.size < page.expected) shortPages.set(page.label, { page: page.label, expected: page.expected, seen: page.orders.size });
+        else shortPages.delete(page.label);
+      }
 
-    if (stopBefore) {
-      const dates = pageRows.map((row) => normalizeRow(row, cryptoOnly).date)
-        .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date || ''));
-      if (dates.length) {
-        const max = dates.reduce((a, b) => (a > b ? a : b));
-        const min = dates.reduce((a, b) => (a < b ? a : b));
-        // Sıralamayı sayfa içinden ve sayfalar arasından anla.
-        for (let i = 1; i < dates.length; i += 1) {
-          if (dates[i - 1] > dates[i]) newestFirst = newestFirst === false ? false : true;
-          if (dates[i - 1] < dates[i]) newestFirst = false;
-        }
-        if (previousPage) {
-          if (max <= previousPage.min && previousPage.max > min) newestFirst = newestFirst === false ? false : true;
-          if (min > previousPage.max) newestFirst = false;
-        }
-        previousPage = { min, max };
-        if (newestFirst === true && max < stopBefore) {
-          stoppedEarly = true;
-          paginationStop = `Analiz'de kayıtlı son işlemlere (${stopBefore} öncesi) ulaşıldı; kalan eski sayfalar okunmadı.`;
-          break;
+      if (stopBefore) {
+        const dates = [...page.rows.values()].map((row) => normalizeRow(row, cryptoOnly).date)
+          .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date || ''));
+        if (dates.length) {
+          const max = dates.reduce((a, b) => (a > b ? a : b));
+          const min = dates.reduce((a, b) => (a < b ? a : b));
+          // Sıralamayı sayfa içinden ve sayfalar arasından anla.
+          for (let i = 1; i < dates.length; i += 1) {
+            if (dates[i - 1] > dates[i]) newestFirst = newestFirst === false ? false : true;
+            if (dates[i - 1] < dates[i]) newestFirst = false;
+          }
+          if (previousPage) {
+            if (max <= previousPage.min && previousPage.max > min) newestFirst = newestFirst === false ? false : true;
+            if (min > previousPage.max) newestFirst = false;
+          }
+          previousPage = { min, max };
+          if (newestFirst === true && max < stopBefore) {
+            stoppedEarly = true;
+            paginationStop = `Analiz'de kayıtlı son işlemlere (${stopBefore} öncesi) ulaşıldı; kalan eski sayfalar okunmadı.`;
+            return;
+          }
         }
       }
-    }
 
-    const next = paginationState('next', root);
-    if (!next?.button || next.disabled) {
-      paginationStop = next?.reason || (next?.disabled ? 'İleri oku pasif veya son sayfaya ulaşıldı.' : 'İleri oku bulunamadı.');
-      break;
-    }
-    const previousLabel = next.label;
-    next.button.click();
-    let changed = false;
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      await wait(100);
-      const current = paginationState('next', root);
-      if (current?.label && current.label !== previousLabel) {
-        changed = true;
-        break;
+      const step = await clickPager('next');
+      if (!step.moved) {
+        paginationStop = step.stuck ? 'İleri oka tıklandı fakat sayfa göstergesi değişmedi.'
+          : step.control?.reason || (step.control?.disabled ? 'İleri oku pasif veya son sayfaya ulaşıldı.' : 'İleri oku bulunamadı.');
+        return;
       }
+      pageCount += 1;
     }
-    if (!changed) {
-      paginationStop = 'İleri oka tıklandı fakat sayfa göstergesi değişmedi.';
-      break;
-    }
-    pageCount += 1;
+  };
+  await readAllPages();
+  // Tablo tarihe göre sıralı değilse Midas aynı emri iki sayfada gösterip başka birini atlayabilir: baştan bir kez daha okunur.
+  const missingOrders = () => (stoppedEarly || totalOrders === null ? 0 : Math.max(0, totalOrders - seenOrders.size));
+  // (Site yanıtı 10 dakika bekler: ilk tur uzun sürdüyse ikincisi yapılmaz, eksik bildirilir.)
+  if ((missingOrders() || shortPages.size) && Date.now() - readStart < 200_000) {
+    await toFirstPage();
+    await readAllPages();
   }
 
   // Tarama en son sayfada biter; başlangıç sayfasına geri dön.
-  const restoreMoves = Math.max(0, pageCount - initialBackCount);
-  for (let page = 0; page < restoreMoves; page += 1) {
-    const previous = paginationState('prev', root);
-    if (!previous?.button || previous.disabled) break;
-    const previousLabel = previous.label;
-    previous.button.click();
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      await wait(100);
-      if (paginationState('prev', root)?.label !== previousLabel) break;
-    }
+  for (let page = 0; page < Math.max(0, pageCount - initialBackCount); page += 1) {
+    if (!(await clickPager('prev')).moved) break;
   }
   if (paginationStop && initialBackCount) paginationStop = `${paginationStop} Başlangıç sayfasına dönmek için ${initialBackCount} önceki sayfa geçildi.`;
   scanStats.pages = pageCount + 1;
-  return { rows: [...collected.values()].slice(0, 500), pageCount, paginationStop, labels: historyDiagnostics(root), start, accountSummary: readAccountSummary(), scanStats, stoppedEarly, stopBefore: stoppedEarly ? stopBefore : '' };
+  // Okumanın dökümü: site eksik okunan, tanınmayan ya da atlanan emirleri buradan bildirir.
+  const statuses = {};
+  const unknownStatuses = new Set();
+  let executedOrders = 0;
+  for (const { status } of seenOrders.values()) {
+    const category = statusCategory(status);
+    statuses[category] = (statuses[category] || 0) + 1;
+    if (executedStatus(status)) executedOrders += 1;
+    if (category === 'diğer' || category === 'boş') unknownStatuses.add(status || '(boş)');
+  }
+  const capped = collected.size > MAX_ORDERS;
+  const readReport = {
+    totalOrders, seenOrders: seenOrders.size, missingOrders: missingOrders(), shortPages: [...shortPages.values()].slice(0, 20),
+    executedOrders, statuses, unknownStatuses: [...unknownStatuses].slice(0, 10), stoppedEarly,
+    complete: !missingOrders() && !shortPages.size && !unknownStatuses.size && !capped,
+  };
+  return { rows: [...collected.values()].slice(0, MAX_ORDERS), pageCount, paginationStop, labels: historyDiagnostics(root), start, accountSummary: readAccountSummary(), scanStats, readReport, stoppedEarly, stopBefore: stoppedEarly ? stopBefore : '' };
 }
 
 function parseLocaleNumber(value) {
@@ -1090,7 +1248,8 @@ function parseDate(text) {
   const monthKey = match[2].slice(0, 3);
   const now = new Date();
   let year = Number(match[3] || now.getFullYear());
-  if (!match[3] && Number(months[monthKey]) > now.getMonth() + 1) year -= 1;
+  const month = Number(months[monthKey]);
+  if (!match[3] && (month > now.getMonth() + 1 || (month === now.getMonth() + 1 && Number(match[1]) > now.getDate()))) year -= 1;
   return `${year}-${months[monthKey]}-${String(Number(match[1])).padStart(2, '0')}`;
 }
 
@@ -1171,11 +1330,22 @@ const CRYPTO_NAME_CODES = new Map([
   ['tether', 'USDT'], ['usd coin', 'USDC'], ['pax gold', 'PAXG'],
 ]);
 
+/**
+ * Midas birim fiyatı kuruşa yuvarlar (₺2,3456 → ₺2,35); binlerce adetli fonda bu, maliyeti
+ * lira lira kaydırır. "Toplam" kuruşu kuruşuna doğrudur: adet × fiyat onu vermiyorsa fiyat toplamdan bulunur.
+ */
+function exactPrice(price, units, total) {
+  if (!(units > 0) || !(total > 0)) return price;
+  return price > 0 && Math.abs(units * price - total) <= 0.0051 ? price : total / units;
+}
+
 function normalizeRow(row, cryptoOnly = false) {
-  const text = row.text;
-  const lower = text.toLocaleLowerCase('tr');
   const cells = row.cells || [];
   const headers = row.headers || [];
+  const status = cells[headers.indexOf('Durum')] || '';
+  const partial = partialFill(status);
+  // "10/20.000 Kısmi" içindeki sayılar tarih ya da adet sanılmasın.
+  const text = partial ? row.text.replace(/\d[\d.,]*\s*\/\s*\d[\d.,]*/g, ' ') : row.text;
   const valueByHeader = (pattern) => {
     const i = headers.findIndex((header) => pattern.test(header));
     return i >= 0 ? cells[i] || '' : '';
@@ -1183,8 +1353,8 @@ function normalizeRow(row, cryptoOnly = false) {
   const sideValue = valueByHeader(/alış\s*\/\s*satış|işlem yönü|yön/);
   const side = sideValue || text;
   const type = /satış|satım|sell/i.test(side) ? 'SAT' : /alış|alım|buy/i.test(side) ? 'AL' : '';
-  const dateValue = valueByHeader(/emir tarihi|işlem tarihi|tarih/);
-  const date = parseDate(dateValue || text);
+  const dateValue = valueByHeader(/emir tarihi|işlem tarihi|tarih/i);
+  const date = parseDate(dateValue) || parseDate(text);
   const time = String(dateValue || text).match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '';
   const fieldByHeader = (pattern) => {
     const i = headers.findIndex((header) => pattern.test(header));
@@ -1241,6 +1411,8 @@ function normalizeRow(row, cryptoOnly = false) {
       || text.match(/(?:adet|lot|pay|hisse)\s*[:：]?\s*([\d.,]+)/i);
     units = match ? parseQuantity(match[1]) : null;
   }
+  // Kısmi emirde Adet sütunu istenen adettir; gerçekleşen adet Durum'da yazar.
+  if (partial) units = partial.filled;
 
   const priceValue = valueByHeader(/birim fiyat|gerçekleşme fiyatı|işlem fiyatı|fiyat/i)
     || getLabel(/birim fiyat|gerçekleşme fiyatı|işlem fiyatı|fiyat/i, 'birim fiyat|gerçekleşme fiyatı|işlem fiyatı|fiyat');
@@ -1256,14 +1428,13 @@ function normalizeRow(row, cryptoOnly = false) {
   } else if (repeatedCellText || priceValue === text || price === units) {
     if (currencyValues.length && units > 0) price = currencyValues[0] / units;
   }
-  const totalValue = parseMoney(valueByHeader(/^toplam$/i));
-  // Midas Crypto bazı satırlarda fiyat hücresini 0,002292, toplamı ise
-  // 33,00 USDT gösteriyor. Adet × fiyat toplamla uyuşmuyorsa gerçek birim
-  // fiyatı işlem toplamından türet; yanlış hücreyi fiyata aktarma.
-  if (totalValue > 0 && units > 0 && price > 0
-    && Math.abs(units * price - totalValue) / totalValue > 0.03) {
-    price = totalValue / units;
-  }
+  // Satırda önce toplam, sonra birim fiyat yazar. Hücreler ayrılamadıysa (hepsi satırın tamamı) başlıktan okunmaz:
+  // o zaman adet toplam sanılır, fiyat ₺1 çıkardı.
+  const totalValue = currencyValues.length >= 2 ? currencyValues[currencyValues.length - 2]
+    : repeatedCellText ? null : parseMoney(valueByHeader(/^toplam$/i));
+  // Kripto satırlarında fiyat hücresi yanlış eşleşebilir (0,002292 ve toplam 33,00 USDT); toplam onu da düzeltir.
+  // Kısmi emirde toplam bütün emrin tutarı olabilir: yalnızca gerçekleşen adetle uyuşuyorsa kullanılır.
+  if (!partial || (price > 0 && Math.abs(units * price - totalValue) <= totalValue * 0.03)) price = exactPrice(price, units, totalValue);
   if (!(price > 0) && totalValue > 0 && units > 0) price = totalValue / units;
   const amount = parseMoney(getLabel(/işlem tutarı|gerçekleşen tutar|toplam tutar|tutar/i, 'işlem tutarı|gerçekleşen tutar|toplam tutar|tutar'));
   if (!(price > 0) && amount > 0 && units > 0) price = amount / units;
@@ -1279,12 +1450,13 @@ function normalizeRow(row, cryptoOnly = false) {
   if (!date) missing.push('tarih');
   if (!type) missing.push('alış/satış');
   if (!code) missing.push('sembol');
-  if (!(units > 0)) missing.push('miktar');
+  if (!(units > 0)) missing.push(partial ? 'gerçekleşen adet' : 'miktar');
   if (!(price > 0)) missing.push('fiyat');
   const fieldDump = headers.map((header, index) => `${header}=${cells[index] || '—'}`).join(' | ');
   return {
     date, time, type, code, units, price, fee, withholdingTax, currency, sourceId: row.sourceId,
-    rawText: text, missing, ignoredStablecoin: stablecoinPair,
+    ...(partial ? { partial: { filled: partial.filled, ordered: partial.ordered } } : {}),
+    rawText: row.text, missing, ignoredStablecoin: stablecoinPair,
     diagnostic: `Alanlar: ${fieldDump}. Ayrıştırılan: kod=${code || '—'}, yön=${type || '—'}, tarih=${date || '—'}, miktar=${units > 0 ? units : '—'}, fiyat=${price > 0 ? price : '—'}. ${!code ? `Sembol ipuçları: ${(row.codeHints || []).slice(0, 6).join(' / ') || 'bulunamadı'}. ` : ''}Eksik=${missing.join(',') || 'yok'}`,
   };
 }
@@ -1305,13 +1477,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== 'ANALIZ_SCAN_VISIBLE_HISTORY') return undefined;
   const cryptoOnly = message.cryptoOnly === true;
   const stopBefore = /^\d{4}-\d{2}-\d{2}$/.test(message.stopBefore || '') ? message.stopBefore : '';
-  collectCompletedHistory(cryptoOnly, stopBefore).then(({ rows, pageCount, paginationStop, labels, start, scanStats, stoppedEarly, stopBefore: stoppedAt }) => {
+  collectCompletedHistory(cryptoOnly, stopBefore).then(({ rows, pageCount, paginationStop, labels, start, scanStats, readReport, stoppedEarly, stopBefore: stoppedAt }) => {
     const normalizedCandidates = rows.map((row) => normalizeRow(row, cryptoOnly));
     const uniqueRows = deduplicateOrders(normalizedCandidates);
     const duplicateOrdersRemoved = normalizedCandidates.length - uniqueRows.length;
     const ignoredStablecoinCount = cryptoOnly ? uniqueRows.filter((row) => row.ignoredStablecoin).length : 0;
     const normalized = uniqueRows.filter((row) => !row.ignoredStablecoin);
     const ready = normalized.filter((row) => !row.missing.length);
+    if (readReport) {
+      // Ekranda gerçekleşmiş görünen ama satırı çıkarılamayan emirler (ör. aynı saniyede verilmiş özdeş iki emir).
+      readReport.droppedOrders = Math.max(0, readReport.executedOrders - uniqueRows.length);
+      readReport.complete = readReport.complete && !readReport.droppedOrders;
+    }
     const positionsParseDiagnostics = {};
     const cryptoPositionsParseDiagnostics = {};
     const positions = cryptoOnly ? [] : positionSnapshotRows(false, positionsParseDiagnostics);
@@ -1335,7 +1512,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         error: `${cryptoOnly ? 'Midas Kripto' : 'Midas yatırım hesabı'} sayfasında tamamlanmış işlem satırı okunamadı. ${pageCount + 1} sayfa tarandı. ${start ? `Başlangıç sayfası: ${start}. ` : ''}${paginationStop ? `Sayfalama: ${paginationStop} ` : ''}${headers} ${rowStats} ${evidence}` });
       return;
     }
-    sendResponse({ ok: true, rows: normalized, scannedPages: pageCount + 1,
+    sendResponse({ ok: true, rows: normalized, scannedPages: pageCount + 1, readReport: readReport || null,
       unmatchedCount: normalized.length - ready.length, accountSummary: cryptoOnly ? null : readAccountSummary(),
       duplicateOrdersRemoved, ignoredStablecoinCount, stoppedEarly: stoppedEarly === true, stopBefore: stoppedAt || '',
       positions, positionsCaptured, positionsDiagnostic, cryptoPositions, cryptoPositionsCaptured, cryptoPositionsDiagnostic });
