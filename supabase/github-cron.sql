@@ -91,14 +91,15 @@ select cron.schedule('gh-analiz-bildirim-bekci', '40 18 * * 1-5',
   $$select ops.github_dispatch('Analiz', 'daily-push.yml', '{"mod": "bekci"}')$$);
 
 -- ------------------------------------------- TEFAS Quant: aylık rapor bildirimi (Analiz deposu)
--- Ayın 2'si (hatırlatma) ve 3'ü (rapor günü).
+-- Ayın 2'si (hatırlatma) ve 3'ü (rapor günü); akşam işleri 4'ü ve 5'inde de çalışır: TÜFE beklendiği için ertelenen
+-- rapor o gün gittiyse "gönderildi" bildirimi (gitmediyse bir şey göndermez).
 select cron.schedule('gh-tq-bildirim-sabah-0405', '5 1 2,3 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-sabah"}')$$);
 select cron.schedule('gh-tq-bildirim-sabah-0920', '20 6 2,3 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-sabah"}')$$);
-select cron.schedule('gh-tq-bildirim-aksam-1305', '5 10 2,3 * *',
+select cron.schedule('gh-tq-bildirim-aksam-1305', '5 10 2-5 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-aksam"}')$$);
-select cron.schedule('gh-tq-bildirim-aksam-1825', '25 15 2,3 * *',
+select cron.schedule('gh-tq-bildirim-aksam-1825', '25 15 2-5 * *',
   $$select ops.github_dispatch('Analiz', 'tq-report-push.yml', '{"kind": "otomatik-aksam"}')$$);
 
 -- ----------------------------------------------------- TEFAS Quant: günlük derecelendirme

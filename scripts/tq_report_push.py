@@ -6,6 +6,8 @@ Raporlar ayın 3'ünde gider: TÜİK biten ayın TÜFE'sini o gün 10:00'da aç�
 Ayın 3'ü 09:00   "Bugün raporlarınız gönderilecek"
 Ayın 3'ü 18:00   "Raporlarınız gönderildi" (e-posta işi başarısızsa sorun; TÜFE henüz yayında olmadığı için
                  e-posta ertelendiyse "yarın gönderilecek" bildirilir)
+Ayın 4'ü ve 5'i 18:00   ertelenen e-posta o gün gittiyse "Raporlarınız gönderildi"; gitmediyse ya da 3'ünde zaten
+                 gitmişse bildirim yok
 Ayın 2'si 09:00 ve 18:00   "Yarın raporlarınız gönderilecek" hatırlatması
 Başka günlerde bir şey göndermez. İş saatler önce başlar ve hedef saate (İstanbul) kadar bekler;
 hedef saat geçtiyse (yedek çalışma) hemen gönderir. Gönderilince tq-push-sent.flag yazılır,
@@ -31,9 +33,10 @@ from pywebpush import WebPushException, webpush
 TR = dt.timezone(dt.timedelta(hours=3))  # Türkiye, yaz saati yok
 TARGET_HOUR = {"sabah": 9, "aksam": 18}
 REPORT_DAY = 3  # TEFAS Quant monthly-report.yml ile aynı
+LATE_DAYS = (4, 5)  # TÜFE 3'ünde yayında değilse e-posta bu günlerden birinde gider (monthly-report.yml)
 VAPID_SUBJECT = "mailto:valaiso@users.noreply.github.com"
 APP = "tefas-quant"
-MAIL_RUNS = "https://api.github.com/repos/valaiso/tefas-quant/actions/workflows/monthly-report.yml/runs?per_page=5"
+MAIL_RUNS = "https://api.github.com/repos/valaiso/tefas-quant/actions/workflows/monthly-report.yml/runs?per_page=20"
 MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
 
 
@@ -69,6 +72,24 @@ def mail_ok(today: dt.date) -> bool | str | None:
     return None
 
 
+def late_mail_sent(today: dt.date) -> bool:
+    """Ertelenen aylık e-posta bugün mü gitti? "Gönderildi işaretini kaydet" adımı ayda bir kez, e-postayı asıl gönderen
+    otomatik çalışmada koşar: elle denemeler ve "zaten gönderildi" çalışmaları sayılmaz. Okunamazsa False (yedek yeniden bakar)."""
+    headers = {"Accept": "application/vnd.github+json"}
+    try:
+        for r in requests.get(MAIL_RUNS, timeout=20, headers=headers).json().get("workflow_runs", []):
+            if (r.get("status") != "completed"
+                    or dt.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")).astimezone(TR).date() != today):
+                continue
+            for job in requests.get(r["jobs_url"], timeout=20, headers=headers).json().get("jobs", []):
+                if any(st.get("name") == "Gönderildi işaretini kaydet" and st.get("conclusion") == "success"
+                       for st in job.get("steps", [])):
+                    return True
+    except (requests.RequestException, ValueError, KeyError) as e:
+        print(f"e-posta işi okunamadı: {e}")
+    return False
+
+
 def message(kind: str, slot: str, today: dt.date) -> dict:
     # Kalıp (TEFAS Quant rapor ailesi): başlık "{konu} {durum}" (≤ 45 karakter, uygulama adı yok), gövde dönemi ay ve
     # yılıyla adlandırır, resmî kip; saat "18.00".
@@ -80,6 +101,9 @@ def message(kind: str, slot: str, today: dt.date) -> dict:
         return {"title": "Aylık raporlar yarın gönderilecek",
                 "body": f"{reports} {nxt.day} {MONTHS[nxt.month - 1]} günü saat 18.00'e kadar "
                         "e-posta adresinize gönderilecektir."}
+    sent = {"title": "Aylık raporlar gönderildi", "body": f"{reports} e-posta adresinize gönderilmiştir."}
+    if kind == "ertelenen":  # yalnızca e-posta bugün gittiyse çağrılır
+        return sent
     if slot == "sabah":
         return {"title": "Aylık raporlar bugün gönderilecek",
                 "body": f"{reports} bugün saat 18.00'e kadar e-posta adresinize gönderilecektir."}
@@ -96,8 +120,7 @@ def message(kind: str, slot: str, today: dt.date) -> dict:
     if ok is None:
         return {"title": "Aylık raporlar hazırlanıyor",
                 "body": f"{reports} hazırlanmaktadır; kısa süre içinde e-posta adresinize ulaşacaktır."}
-    return {"title": "Aylık raporlar gönderildi",
-            "body": f"{reports} e-posta adresinize gönderilmiştir."}
+    return sent
 
 
 def supabase(method: str, params: dict) -> requests.Response:
@@ -115,7 +138,8 @@ def main() -> int:
     a = ap.parse_args()
 
     today = dt.datetime.now(TR).date()
-    kind = a.force or ("rapor" if today.day == REPORT_DAY else "hatirlatma" if today.day == REPORT_DAY - 1 else None)
+    kind = a.force or ("rapor" if today.day == REPORT_DAY else "hatirlatma" if today.day == REPORT_DAY - 1
+                       else "ertelenen" if today.day in LATE_DAYS and a.slot == "aksam" else None)
     if not kind:
         print(f"{today}: bildirim günü değil")
         return 0
@@ -129,6 +153,9 @@ def main() -> int:
             print(f"Gönderim penceresi dışında ({now:%d.%m %H:%M} TR, hedef {target:%H:%M}); bildirim yok")
             return 0
         wait_until(target)
+    if kind == "ertelenen" and not late_mail_sent(today):
+        print(f"{today}: bugün giden ertelenmiş e-posta yok; bildirim yok")
+        return 0
 
     subs = [r for r in supabase("GET", {"select": "endpoint,subscription"}).json()
             if (r.get("subscription") or {}).get("app") == APP]

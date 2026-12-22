@@ -3,6 +3,7 @@ name: TEFAS Quant aylık rapor bildirimi
 # TEFAS Quant ana ekran uygulamasına aylık bildirim (açılıp kapatılmaz):
 #   ayın 3'ü 09:00 ve 18:00 (TR): raporlar bugün gönderilecek / gönderildi (TÜFE beklendiyse: yarın gönderilecek)
 #   ayın 2'si 09:00 ve 18:00 (TR): raporlar yarın gönderilecek
+#   ayın 4'ü ve 5'i 18:00 (TR): yalnızca ertelenen raporlar o gün gittiyse: gönderildi
 # Raporlar 3'ünde gider çünkü TÜİK biten ayın TÜFE'sini o gün 10:00'da açıklar (TEFAS Quant monthly-report.yml).
 # GitHub sırası yoğunken çalışma saatlerce gecikebilir ya da hiç başlamayabilir. Bu yüzden iş saatler önce
 # başlar ve hedef saate kadar hazır bekler (sabah 04:07, akşam 13:07; ilki başlamazsa 05:41 / 14:41 ve
@@ -20,13 +21,13 @@ on:
     - cron: '13 6 2,3 * *'    # yedek 09:13
     - cron: '53 6 2,3 * *'    # yedek 09:53
     - cron: '43 7 2,3 * *'    # yedek 10:43
-    # akşam (18:00 TR)
-    - cron: '7 10 2,3 * *'    # hazırlık 13:07
-    - cron: '41 11 2,3 * *'   # hazırlık 14:41
-    - cron: '47 14 2,3 * *'   # hazırlık 17:47
-    - cron: '13 15 2,3 * *'   # yedek 18:13
-    - cron: '53 15 2,3 * *'   # yedek 18:53
-    - cron: '43 16 2,3 * *'   # yedek 19:43
+    # akşam (18:00 TR; 4-5'i ertelenen rapor için)
+    - cron: '7 10 2-5 * *'    # hazırlık 13:07
+    - cron: '41 11 2-5 * *'   # hazırlık 14:41
+    - cron: '47 14 2-5 * *'   # hazırlık 17:47
+    - cron: '13 15 2-5 * *'   # yedek 18:13
+    - cron: '53 15 2-5 * *'   # yedek 18:53
+    - cron: '43 16 2-5 * *'   # yedek 19:43
   workflow_dispatch:
     inputs:
       kind:
