@@ -73,7 +73,9 @@ jobs:
   # derlemeyi (~5 dk) her seferinde tetiklemek israf olur. Bu iş saniyeler
   # içinde "yayındaki site zaten bugünün fiyatında mı" ve "TEFAS bugünün
   # fiyatını yayımlamış mı" sorularını yanıtlar; ancak ikisi de uygunsa
-  # derleme başlar. Tatil günlerinde hiç derleme yapılmaz.
+  # derleme başlar. Site bugünün fiyatındaysa geç açıklanan fonlara da bakar:
+  # sitede dünkü fiyatta kalanlar varsa yeniden derlenir. Tatil günlerinde hiç
+  # derleme yapılmaz.
   kontrol:
     runs-on: ubuntu-latest
     timeout-minutes: 10

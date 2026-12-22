@@ -41,6 +41,7 @@ let currentView = 'panel';
 let prefillCode = null;
 let drawnPrefill = null;
 let rendering = false;
+let lastDraw = 0;
 let redrawWaiting = false;
 const formGuard = createFormGuard(app);
 let sessionUser = null;
@@ -587,8 +588,18 @@ async function renderInBackground(options = {}) {
   await render({ ...options, background: true });
 }
 
+/**
+ * Seçili sayfayı çizer. Veri beklenirken yeni bir istek gelirse (ör. Fonlar yüklenirken Risk'e geçmek) eski
+ * çizim yarıda bırakılır: başlıkta seçili olan sayfa ile ekrandaki sayfa hep aynı olur.
+ */
 async function render({ preserveScroll = false, runChecks = false, background = false } = {}) {
-  if (rendering || !cloudReady) return;
+  if (!cloudReady) return;
+  if (background && rendering) {
+    redrawWaiting = true; // süren çizim bitince, sonraki eşitleme turunda yapılır
+    return;
+  }
+  const draw = ++lastDraw;
+  const superseded = () => draw !== lastDraw || !cloudReady;
   rendering = true;
   redrawWaiting = false;
   // Fon detayından seçilip gelinen kod, kullanıcı istemeden yapılan çizimde de formda kalır.
@@ -621,11 +632,13 @@ async function render({ preserveScroll = false, runChecks = false, background = 
         .map((tx) => tx.code);
       const marketCodes = [...new Set([...positions, ...sameDayTradeCodes].filter(Boolean))];
       if (marketCodes.length) await loadHistories(marketCodes);
+      if (superseded()) return;
     }
     // Fonlar sayfası tam fon listesini (getiri, risk, dağılım) ister; açılışta yalnızca hafif liste yüklenir.
     if (view.needsFullFunds && !DB.fundsFull) {
       app.replaceChildren(h('div', { class: 'loading' }, h('div', { class: 'spinner' }), h('p', {}, 'Fon listesi yükleniyor…')));
       await ensureFullFunds();
+      if (superseded()) return;
     }
     if (view.needsAnalysis || checksInBackground) {
       const txs = transactions();
@@ -636,6 +649,7 @@ async function render({ preserveScroll = false, runChecks = false, background = 
       if (txs.length && view.needsAnalysis) app.replaceChildren(h('div', { class: 'loading' },
         h('div', { class: 'spinner' }), h('p', {}, 'Hesaplanıyor…')));
       ctx.analysis = await analyze(txs);
+      if (superseded()) return;
     }
     if (checksInBackground && ctx.analysis) {
       try { renderPanel({ ...ctx }); } catch (error) { console.warn('Veri kontrolü çalıştırılamadı', error); }
@@ -647,12 +661,13 @@ async function render({ preserveScroll = false, runChecks = false, background = 
     window.scrollTo({ top: preserveScroll ? previousScrollY : 0, behavior: 'auto' });
   } catch (error) {
     console.error(error);
+    if (superseded()) return;
     app.replaceChildren(h('div', { class: 'card empty' },
       h('h3', {}, 'Bir hata oluştu'),
       h('p', {}, String(error?.message || error)),
       h('button', { class: 'btn', type: 'button', onclick: () => render() }, 'Tekrar dene')));
   } finally {
-    rendering = false;
+    if (draw === lastDraw) rendering = false;
   }
 }
 
