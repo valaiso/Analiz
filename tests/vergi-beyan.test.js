@@ -70,6 +70,9 @@ test('Temettü: yurt dışı brüt tahmini (ABD vergisi %20), yurt içi ve kodsu
   near(d.foreignTaxPaid, 200);
   near(d.domesticNet, 300);
   near(d.unknownNet, 50);
-  assert.equal(v.limitsFor(2026).foreignIncome, 22000);
-  assert.equal(v.limitsFor(2030).withheldIncome, 400000, 'yeni yıl sınırı yoksa son bilinen kullanılır');
+  assert.deepEqual(v.limitsFor(2026), { year: 2026, foreignIncome: 22000, withheldIncome: 400000 });
+  assert.deepEqual(v.limitsFor(2025), { year: 2025, foreignIncome: 18000, withheldIncome: 330000 });
+  const latest = Math.max(...Object.keys(v.TAX_LIMITS).map(Number));
+  assert.deepEqual(v.limitsFor(2090), { year: latest, ...v.TAX_LIMITS[latest] }, 'yeni yıl sınırı yoksa son bilinen kullanılır, hangi yıl olduğu bellidir');
+  assert.equal(v.limitsFor(2020).year, 2025);
 });

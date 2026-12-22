@@ -14,13 +14,22 @@ import { DB, indexForDate, usdTryAtIndex } from './data.js';
 import { fifoLots } from './tax.js';
 import { bondCashflows, bondFx } from './bonds.js';
 
-/** Gelir yılına göre beyan sınırları (GVK 86): tevkifatsız (yurt dışı) gelir ve tevkifata tabi gelir. */
+/**
+ * Gelir yılına göre beyan sınırları (GVK 86): tevkifatsız (yurt dışı) gelir ve tevkifata tabi gelir (103. maddedeki
+ * tarifenin ikinci dilimi). Yeni yılın tutarları aralık sonunda Resmî Gazete'deki Gelir Vergisi Genel Tebliği ile
+ * açıklanır (2026: Seri No 332); açıklanınca buraya eklenir.
+ */
 export const TAX_LIMITS = {
+  2025: { foreignIncome: 18000, withheldIncome: 330000 },
   2026: { foreignIncome: 22000, withheldIncome: 400000 },
 };
-export const limitsFor = (year) => TAX_LIMITS[year]
-  || TAX_LIMITS[Math.max(...Object.keys(TAX_LIMITS).map(Number).filter((y) => y <= year))]
-  || TAX_LIMITS[Math.min(...Object.keys(TAX_LIMITS).map(Number))];
+/** Yılın sınırları; o yıl girilmemişse en yakın bilinen yılınki (`year` hangi yılın sınırı olduğunu söyler). */
+export function limitsFor(year) {
+  const known = Object.keys(TAX_LIMITS).map(Number);
+  const earlier = known.filter((y) => y <= year);
+  const used = earlier.length ? Math.max(...earlier) : Math.min(...known);
+  return { year: used, ...TAX_LIMITS[used] };
+}
 
 /** ABD'nin Türkiye'de yerleşik bireyin temettüsünden kestiği vergi (vergi anlaşması oranı). */
 export const US_DIVIDEND_TAX = 0.2;

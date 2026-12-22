@@ -323,7 +323,9 @@ function taxSection() {
             h('td', { style: 'text-align:left' }, fmtDate(row.date)), h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, row.code)),
             h('td', {}, fmtUnits(row.units)), h('td', {}, tl(row.proceeds)), h('td', {}, tl(row.cost)),
             h('td', {}, row.indexed ? tl(row.indexedCost) : '—'), h('td', { class: row.gain >= 0 ? 'up' : 'down' }, tlSigned(row.gain)))))))) : null,
-      ...[...sales.problems, coupons.missingRate ? 'Bazı kuponların kuru sitede yok; o kuponlar toplama girmedi' : '']
+      ...[limits.year !== year ? `${year} beyan sınırları siteye henüz girilmedi; ${limits.year} sınırları kullanılıyor. `
+        + 'Yeni tutarlar aralık sonunda Resmî Gazete’de yayımlanır; “beyan edilmez” sonucu değişebilir.' : '',
+      ...sales.problems, coupons.missingRate ? 'Bazı kuponların kuru sitede yok; o kuponlar toplama girmedi' : '']
         .filter(Boolean).map((text) => h('div', { class: 'notice warn' }, text)),
       h('p', { class: 'dim', style: 'margin:0;font-size:.75rem' },
         `Tahmindir. Satışlarda alış ve satış bedeli işlem günü geçerli ${sales.official ? 'TCMB döviz alış kuruyla' : 'dolar kuruyla (TCMB kuru sitede yoksa piyasa kuru)'} `

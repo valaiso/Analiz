@@ -209,6 +209,17 @@ async function readCloudState(userId) {
   return data;
 }
 
+/** Buluttaki kaydın yalnızca saati: değişmediyse bütün portföy yeniden indirilmez. */
+async function readCloudStamp(userId) {
+  const { data, error } = await supabase
+    .from('portfolio_state')
+    .select('updated_at')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.updated_at || null;
+}
+
 /**
  * Durumu buluta yazar. expectedUpdatedAt verilirse yalnızca buluttaki sürüm hâlâ oysa yazılır: arada başka
  * bir cihaz yazdıysa false döner ve çağıran önce onun kayıtlarını birleştirip yeniden dener.
@@ -245,14 +256,18 @@ async function enqueueCloudSave() {
   // Bir başarısız ağ yazımı sıradaki eşitlemeleri kilitlemesin.
   saveQueue = saveQueue.catch(() => {}).then(async () => {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const remote = await readCloudState(sessionUser.id);
-      if (remote?.updated_at && remote.updated_at !== lastCloudUpdatedAt) {
+      let stamp = await readCloudStamp(sessionUser.id);
+      if (stamp && stamp !== lastCloudUpdatedAt) {
         // Başka bir cihaz bu arada yazdı: önce onun kayıtları bu cihazdakilerle birleştirilir, sonra yazılır.
-        lastCloudUpdatedAt = remote.updated_at;
-        applyCloudState(remote.state_json);
-        adopted = true;
+        const remote = await readCloudState(sessionUser.id);
+        if (remote) {
+          stamp = remote.updated_at;
+          lastCloudUpdatedAt = stamp;
+          applyCloudState(remote.state_json);
+          adopted = true;
+        }
       }
-      if (await writeCloudState(JSON.parse(JSON.stringify(getState())), remote?.updated_at || null)) return;
+      if (await writeCloudState(JSON.parse(JSON.stringify(getState())), stamp)) return;
     }
     throw new Error('Bulut durumu art arda değişti; sonraki kayıtta yeniden denenecek.');
   });
@@ -280,6 +295,8 @@ async function pullCloudChanges() {
   // Form doluyken ertelenen çizim, form boşalınca yapılır.
   if (redrawWaiting) await renderInBackground({ preserveScroll: true });
   try {
+    const stamp = await readCloudStamp(sessionUser.id);
+    if (!stamp || stamp === lastCloudUpdatedAt) return;
     const remote = await readCloudState(sessionUser.id);
     if (!remote) return;
     if (remote.updated_at && remote.updated_at !== lastCloudUpdatedAt) {

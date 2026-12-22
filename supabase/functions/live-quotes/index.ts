@@ -2,7 +2,8 @@
 // fiyatları sunucudan alınır. Fiyat kodu eklentideki (midas-reader/service-worker.js) ile aynıdır:
 // Yahoo Finance 1 dakikalık grafik, son geçerli kapanış ve önceki kapanış.
 //
-// Yalnızca Analiz hesabında oturum açmış kullanıcı çağırabilir (Supabase JWT doğrulaması, varsayılan açık).
+// Yalnızca Analiz hesabında oturum açmış kullanıcı çağırabilir: oturum anahtarı her çağrıda Supabase Auth'a
+// sorulur (signedIn). Sitedeki herkese açık anahtar tek başına yetmez.
 // Yayınlama: Supabase → Edge Functions → Deploy a new function → adı "live-quotes", bu dosyayı yapıştır.
 // ya da: npx supabase functions deploy live-quotes --project-ref jqmfvinbzgqyitqquzdc
 
@@ -88,10 +89,31 @@ async function cryptoQuote(code: string) {
   return null;
 }
 
+/** Çağıranın oturumu geçerli mi? Auth servisine ulaşılamazsa null. */
+async function signedIn(req: Request): Promise<boolean | null> {
+  const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get("Authorization") || "")?.[1];
+  const apikey = req.headers.get("apikey");
+  if (!token || !apikey || token === apikey) return false;
+  try {
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${token}`, apikey }, signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return Boolean((await res.json())?.id);
+    return res.status >= 500 ? null : false;
+  } catch {
+    return null;
+  }
+}
+
 Deno.serve(async (req) => {
   const headers = { ...cors(req.headers.get("Origin")), "Content-Type": "application/json" };
   if (req.method === "OPTIONS") return new Response("ok", { headers });
   if (req.method !== "POST") return new Response(JSON.stringify({ ok: false, error: "POST gerekli" }), { status: 405, headers });
+  const session = await signedIn(req);
+  if (!session) {
+    const error = session === null ? "Oturum doğrulanamadı, biraz sonra yeniden denenecek" : "Oturum açman gerekiyor";
+    return new Response(JSON.stringify({ ok: false, error }), { status: session === null ? 503 : 401, headers });
+  }
   let body: { codes?: unknown[]; cryptoCodes?: unknown[] } = {};
   try { body = await req.json(); } catch { /* boş gövde */ }
   const clean = (list: unknown[] = []) => [...new Set(list.map((c) => String(c).trim().toUpperCase()).filter((c) => CODE_RE.test(c)))];
