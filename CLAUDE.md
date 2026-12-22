@@ -1,0 +1,118 @@
+# Analiz
+
+TEFAS fonu, BIST hissesi, ABD ETF'i, kripto, nakit ve tahvilden oluşan kişisel portföyü izleyen site: kazanç, dağılım, kıyas, risk, aylık rapor,
+vergi, hedef. Vanilla JS (ES modülleri, derleme aracı yok), Supabase (giriş ve eşitleme), Python veri hattı.
+Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
+
+## Yapı
+
+| Yol | Ne |
+|---|---|
+| `index.html` | Kabuk, sekmeler, ilk tema, eski sürümde kalan sayfayı yenileyen `__openFresh` |
+| `assets/js/` | Hesap, durum ve eşitleme (haritası aşağıda); `views/` ekranlar |
+| `assets/css/` | `style.css`, `goal.css`, `themes.css` |
+| `scripts/update.py` | TEFAS ve kıyas verisi → `data/tefas.sqlite` → `dist/` |
+| `scripts/` | `tefas` (API), `benchmarks`, `fund_lists` (hafif liste), `buckets`, `categorize`, `check_fresh` (derleme gerekli mi), `check_imports`, `held_symbols` (hesaptaki kodlar), `market_holidays`, `daily_push` (18:00 bildirimi), `tq_report_push` (TEFAS Quant bildirimi) |
+| `.github/workflows/` | `update-data.yml` (veri + yayın), `daily-push.yml` (günlük bildirim), `tq-report-push.yml` (TEFAS Quant aylık rapor bildirimi) |
+| `supabase/` | `portfolio_state.sql`, `push_subscriptions.sql`, `value_history.sql`, `github-cron.sql` (dış zamanlayıcı), `functions/live-quotes` (canlı fiyat) |
+| `tests/` | `*.test.js` (Node) ve `test_*.py`; çok cihazlı eşitleme denemeleri `cihazlar.js` ile |
+| `data/`, `dist/`, `_*-test.html`, `.claude/` | **Git dışı.** Yayımlanan veri depoda durmaz, yalnızca Pages çıktısındadır |
+
+## Nereye bakmalı
+
+| İş | Dosya |
+|---|---|
+| Açılış, giriş, yönlendirme, canlı fiyat döngüsü | `app.js`: `render`, `enqueueCloudSave`, `writeCloudState`, `pullCloudChanges`, `refreshIntradayQuotes`, `checkSiteVersion` |
+| Kalıcı durum | `store.js` (`persist`, `migrate`, `adoptCloudState`, `importJSON`); parçaları `store-midas`, `store-values`, `store-flows`, `store-tracking` |
+| Cihazlar arası birleştirme | `sync-merge.js` (`COLLECTIONS`, `mergeStates`) |
+| Getiri hesabı | `portfolio.js` (`analyze`, XIRR, TWR), `market-metrics.js` (günlük/toplam K/Z), `asset-groups.js` (gruplar, para giriş/çıkışı, stopaj oranı) |
+| Tahvil, eurobond | `bonds.js` |
+| Vergi | `tax.js` (FIFO stopaj), `tax-report.js` (beyan sınırları) |
+| Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 görünüm) |
+| Midas aktarımı | `midas-import.js`, `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js`, `verify.js` |
+| Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
+| Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
+| Grafik, tema, tatil | `charts.js` (kendi SVG kodu), `theme.js`, `holidays.js` |
+
+En büyük dosyalar `style.css` (~55 KB), `asset-groups.js`, `bonds.js`, `panel.js`, `app.js`, `fonlar.js`, `update.py` (30–46 KB): baştan sona okuma,
+fonksiyon adıyla ara. Hiçbir dosya 1000 satırı geçmesin; geçecekse böl.
+
+## Veri akışı
+
+- **Yayımlanan veri:** `update.py` (`build_site`) → `dist/data/{funds,funds-lite,calendar,benchmarks,meta}.json` ve `history/<KOD>.json`. Site açılışta
+  `funds-lite.json`'u, tam listeyi gerektiğinde (`ensureFullFunds`) alır. Veritabanı Actions önbelleğindedir.
+- **Kaynaklar:** TEFAS, yfinance, Borsa İstanbul, Yahoo, TCMB EVDS; fon ücreti ve stopaj TEFAS Quant'ın `funds.json`'undan.
+- **Midas:** tarayıcı eklentisi `window.postMessage` ile (`ANALIZ_MIDAS_EXTENSION` kanalı) gönderir. Eklentinin kodu bu dalda değil,
+  `origin/midas-reader` dalındadır.
+- **Canlı fiyat:** bilgisayarda eklenti, yoksa `live-quotes` fonksiyonu.
+- **Bulut:** `portfolio_state` tablosunda kullanıcı başına tek satır (`state_json`). `persist()` → damgalama → `enqueueCloudSave`; bulut bu arada
+  değiştiyse yazmadan önce birleştirilir. Geri yükleme ve sıfırlama yeni bir dönem (`syncEpoch`) başlatır.
+
+## Komutlar
+
+```
+npm test                                               # JS testleri
+python -m unittest discover -s tests -p "test_*.py"    # Python testleri
+python scripts/check_imports.py .                      # JS içe aktarma denetimi (yayından önce CI da çalıştırır)
+python .claude/yerel-sunucu.py . 8767                  # yerel site, fiyatlar canlıdan (.claude/launch.json: analiz-yerel-veri)
+python scripts/update.py --skip-fetch                  # veri çekmeden dist/ üret (data/tefas.sqlite gerekir)
+```
+
+- Düz `http.server` fiyatsız bir site gösterir, çünkü depoda `data/` yoktur; `analiz-yerel-veri`'yi kullan.
+- 8765 kapısı Kedi Gözü'nün canlı sunucusudur; Analiz için açma.
+
+## Yayın
+
+- **`main`'e push = canlı yayın** (`index.html`, `assets/`, `scripts/`, `sw.js`, `public/`, `update-data.yml` değişince). Yalnızca `tests/` ya da
+  `supabase/` değişirse yayın çıkmaz. Sözdizimi, içe aktarma ya da bir test düşerse site yayınlanmaz.
+- Sürüm numarası elle artırılmaz: `_version_assets` dosyaları `v/<sha1>/assets/` altına kopyalar. Bunun için `index.html`'deki
+  `href="assets/css/…"` ve `src="assets/js/app.js"` yazımı aynen kalmalı; **yeni CSS dosyası `update.py`'deki listeye de eklenmeli.**
+- `supabase/` altındaki SQL ve `live-quotes` push ile yayınlanmaz, elle uygulanır.
+
+## Kritik kurallar
+
+- **Her durum değişikliği `persist()`'ten geçmeli.** Geçmezse damgalanmaz ve başka bir cihaz üstüne yazar. Yeni bir kayıt listesi
+  `sync-merge.js` → `COLLECTIONS`'a eklenmeli ve her kaydın `id`'si olmalı; aksi hâlde eski bir cihaz kayıtları silebilir.
+- **Gerçek hesapla deneme yapma.** `portfolio_state` geçmiş tutmaz, yanlış yazılan geri gelmez. Denemeyi testlerde uydurma veriyle yap.
+- `store-*.js` dosyaları `createX(store)` biçimindedir; modül düzeyinde durum tutma, testler her cihaza ayrı durum kurar.
+- Aynı gün alım satımda saat yoksa alış satıştan önce sayılır. Hafta sonu değeri cumaya yazılır. Takip başlangıcından önceki veri gösterilmez.
+- Tahvil değeri iki ödeme arasında sabittir; alış para girişi, kupon para çıkışı sayılır (`bonds.js` başındaki açıklama).
+- Genel maliyet ağırlıklı ortalamadır, stopaj hesabı FIFO'dur; ikisini karıştırma.
+- Actions çıktısı herkese açıktır: tutar, varlık kodu ya da kullanıcı bilgisi yazdırma. Servis anahtarını yalnızca gereken adıma ver.
+- `vapid-private-key.pem` gizlidir ve gitignore'dadır: açma, commit etme.
+- Form doluyken arka plan çizimi ertelenir (`form-guard.js`); bunu atlayan yeni bir yenileme yazma.
+- **Elle güncellenen sabitler:** `BOND_TAX_DECISION_UNTIL` (2026-12-31), `TAX_LIMITS` (her yıl), `holidays.js` (dini bayramlar),
+  günlük değişimi olmayan fonlar (`NO_DAILY_CHANGE`, `daily_push.py` ve `market-metrics.js`).
+
+## Kopya mantık: birini değiştirince öbürünü de değiştir
+
+| Burada | Kopyası |
+|---|---|
+| Panel toplamı (`market-metrics.js`) | `scripts/daily_push.py` |
+| `report.js` | TEFAS Quant `assets/js/portfolio-report.js` |
+| `bonds.js` değer hesabı | TEFAS Quant `assets/js/portfolio-bonds.js` |
+| `bonds.js` kupon tarihleri | Temettü `app.js` ve `scripts/temettu_push.py` |
+| `functions/live-quotes` | `midas-reader` dalındaki eklenti |
+
+## Kardeş projeler bu projeye bağlı
+
+- **TEFAS Quant** `portfolio_state`'i (günlük değerler, para giriş/çıkışı, temettü, tahvil, ay sonu fotoğrafları), yayımlanan JSON'ları (TÜFE yedeği dahil)
+  ve `push_subscriptions` tablosunu okur (`subscription.app == "tefas-quant"`).
+- **Temettü Takvimi** `portfolio_state`'ten `midasTxCloud`, `midasSnapshotCloud` ve `bonds` alanlarını okur.
+- `github-cron.sql`, Analiz'in yanında TEFAS Quant'ın iş akışlarını da tetikler; Temettü onun `ops.github_dispatch` fonksiyonunu kullanır.
+- Bu yüzden alan adları ve JSON biçimleri dış sözleşmedir: değiştirmeden önce iki projede de ara.
+
+## Secret adları
+
+GitHub: `SUPABASE_SERVICE_ROLE_KEY`, `VAPID_PRIVATE_KEY`, `EVDS_API_KEY`. Supabase kasası: `github_dispatch_token`. Koddaki Supabase
+"publishable" anahtarı ve VAPID açık anahtarı herkese açık türdendir; veriyi RLS korur.
+
+## Üslup
+
+- Arayüz, yorumlar ve test adları Türkçe; tanımlayıcılar çoğunlukla İngilizce. DOM `h()` yardımcısıyla kurulur, 2 boşluk, tek tırnak.
+- Commit mesajları İngilizce, kullanıcıya görünen değişikliği anlatan tek cümle. Kullanıcıyla Türkçe konuş.
+
+## Bu notu güncel tut
+
+Dosya yapısı, bir kural ya da komut değişince aynı işte bu dosyayı da düzelt. Not ile kod uyuşmazsa koda güven ve notu düzelt.
+Buraya portföy bilgisi ya da günlük rakam yazma.
