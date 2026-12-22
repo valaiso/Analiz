@@ -4,7 +4,7 @@
    Hesaptaki kopyayla (midasTxCloud) çalışır; bu yüzden telefonda da aynı sonucu verir. Bu dosya tarayıcıya
    ve duruma bağlı değildir; testler doğrudan çağırır. */
 
-import { missingTrades, tradeKey, tradeSeconds } from './midas-merge.js';
+import { fitsOtherTrades, missingTrades, tradeKey, tradeSeconds, withoutRepeats } from './midas-merge.js';
 
 const tl = (value) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 2 }).format(value);
 const num = (value, digits = 6) => Number(value).toLocaleString('tr-TR', { maximumFractionDigits: digits });
@@ -29,6 +29,15 @@ function sameUnits(a, b) {
 /** İşlemlerin sırayla uygulanmasıyla elde kalan adet. */
 const heldUnits = (trades) => trades.reduce((units, t) => (t.type === 'SAT' ? Math.max(0, units - t.units) : units + t.units), 0);
 
+/** Zaman sırası; aynı anda (ya da saatsiz) alış satıştan önce sayılır. */
+const inOrder = (trades) => [...trades].sort((a, b) => tradeTime(a) - tradeTime(b) || (a.type === 'SAT' ? 1 : 0) - (b.type === 'SAT' ? 1 : 0));
+
+/**
+ * Başlangıçta elde olup alışı kayıtlarda görünmeyen adet (Midas geçmişi hesabın ilk günlerini göstermeyebilir).
+ */
+const unlistedUnits = (code, list, baselineRows, start) => Math.max(0,
+  (Number(baselineRows?.[code]?.units) || 0) - heldUnits(list.filter((t) => t.date <= start)));
+
 /** target adedine eşit olan bir emir ya da emirler grubu (en yeni 10 emir içinde). */
 function ordersAddingTo(target, orders) {
   const recent = orders.slice(-10);
@@ -40,11 +49,12 @@ function ordersAddingTo(target, orders) {
 }
 
 /**
- * Kayıtlı işlemlerden çıkan adetleri Midas'taki adetlerle karşılaştırır.
+ * Kayıtlı işlemlerden çıkan adetleri Midas'taki adetlerle karşılaştırır. manual: elle girilen işlemler (Midas'ta
+ * görünmeyen bir alış elle tamamlanmış olabilir); onlarla ya da onlarsız tutuyorsa sorun yoktur.
  * @returns {{ wrong: {code, expected, actual}[], onTheWay: {code, trades}[], compared: number }}
  *   onTheWay: farkı son günlerin emirleri tam açıklıyor; emir gerçekleşmiş ama adet hesaba henüz geçmemiş.
  */
-export function compareUnits({ trades = [], positions = [], baselineRows = {}, start = '', scanAt = '', skip = () => false }) {
+export function compareUnits({ trades = [], manual = [], positions = [], baselineRows = {}, start = '', scanAt = '', skip = () => false }) {
   const scanMs = Date.parse(scanAt || '');
   const byCode = new Map();
   for (const t of trades) {
@@ -59,12 +69,15 @@ export function compareUnits({ trades = [], positions = [], baselineRows = {}, s
   for (const code of new Set([...actual.keys(), ...byCode.keys()])) {
     if (skip(code)) continue;
     compared += 1;
-    const list = (byCode.get(code) || []).sort((a, b) => tradeTime(a) - tradeTime(b) || (a.type === 'SAT' ? 1 : 0) - (b.type === 'SAT' ? 1 : 0));
+    const list = inOrder(byCode.get(code) || []);
     const units = actual.get(code) || 0;
-    // Midas geçmişi hesabın ilk günlerini göstermeyebilir: başlangıçta elde olup alışı görünmeyen adetle
-    // birlikte de sayılır. Hangisi Midas'a uyuyorsa o geçerlidir.
-    const unlisted = Math.max(0, (Number(baselineRows?.[code]?.units) || 0) - heldUnits(list.filter((t) => t.date <= start)));
-    const counts = [heldUnits(list), ...(unlisted ? [heldUnits([{ type: 'AL', units: unlisted }, ...list])] : [])];
+    // Başlangıçta elde olup alışı görünmeyen adetle birlikte de sayılır. Hangisi Midas'a uyuyorsa o geçerlidir.
+    const counted = (rows) => {
+      const unlisted = unlistedUnits(code, rows, baselineRows, start);
+      return [heldUnits(rows), ...(unlisted ? [heldUnits([{ type: 'AL', units: unlisted }, ...rows])] : [])];
+    };
+    const typed = manual.filter((t) => t.code === code);
+    const counts = [...counted(list), ...(typed.length ? counted(inOrder([...list, ...typed])) : [])];
     if (counts.some((count) => sameUnits(count, units))) continue;
     const since = Number.isFinite(scanMs) ? scanMs - 4 * 86400000 : Infinity;
     const orders = counts.map((count) => ordersAddingTo(Math.abs(count - units),
@@ -73,6 +86,63 @@ export function compareUnits({ trades = [], positions = [], baselineRows = {}, s
     else wrong.push({ code, expected: counts.sort((x, y) => Math.abs(x - units) - Math.abs(y - units))[0], actual: units });
   }
   return { wrong, onTheWay, compared };
+}
+
+/**
+ * Alışı kayıtlarda olmayan satışlar (takip başlangıcından beri): kârı/zararı hesaplanamaz. Adet karşılaştırması
+ * bunu göremez; tamamen satılan varlıkta iki taraf da sıfırdır (Aralık 2026: kısmen gerçekleşen alış okunmamıştı).
+ * @returns {{ code, date, units, sold }[]} units: satışın alışı bilinmeyen adedi
+ */
+export function salesWithoutPurchase({ trades = [], manual = [], baselineRows = {}, start = '', skip = () => false }) {
+  const byCode = new Map();
+  for (const t of [...trades, ...manual]) {
+    if (!t?.code || !(t.units > 0) || skip(t.code)) continue;
+    byCode.set(t.code, [...(byCode.get(t.code) || []), t]);
+  }
+  const found = [];
+  for (const [code, rows] of byCode) {
+    const list = inOrder(rows);
+    let held = unlistedUnits(code, list, baselineRows, start);
+    for (const t of list) {
+      if (t.type !== 'SAT') { held += t.units; continue; }
+      if ((!start || t.date >= start) && t.units > held && !sameUnits(t.units, held)) found.push({ code, date: t.date, units: t.units - held, sold: t.units });
+      held = Math.max(0, held - t.units);
+    }
+  }
+  return found.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/**
+ * Emir geçmişi okumasının dökümü. report: eklentinin saydıkları (readReport); rows: okunan satırlar.
+ * @returns {{ at, total, seen, missing, dropped, unread: string[], unknown: string[], partial, stoppedEarly, complete }}
+ */
+export function summarizeRead({ report = null, rows = [], at = '' }) {
+  const count = (value) => (Number(value) > 0 ? Number(value) : 0);
+  const unread = rows.filter((row) => row.missing?.length)
+    .map((row) => `${[row.date && day(row.date), row.code, row.type && (row.type === 'SAT' ? 'satış' : 'alış')].filter(Boolean).join(' ') || 'satır'} (${row.missing.join(', ')} okunamadı)`);
+  // Gösterge toplamından eksik kalan; toplam okunamadıysa sayfaların kendi eksiği.
+  const short = (report?.shortPages || []).reduce((sum, page) => sum + count(page.expected - page.seen), 0);
+  const read = {
+    at, total: count(report?.totalOrders) || null, seen: count(report?.seenOrders),
+    missing: Math.max(count(report?.missingOrders), report?.stoppedEarly || !report?.totalOrders ? short : 0),
+    dropped: count(report?.droppedOrders), unread: unread.slice(0, 20),
+    unknown: (report?.unknownStatuses || []).map((status) => String(status).slice(0, 60)).slice(0, 10),
+    partial: rows.filter((row) => row.partial && !row.missing?.length).length,
+    stoppedEarly: report?.stoppedEarly === true,
+  };
+  return { ...read, complete: !read.missing && !read.dropped && !read.unread.length && !read.unknown.length };
+}
+
+/** Okumanın eksikleri, kullanıcıya gösterilecek cümlelerle. */
+export function readProblems(read) {
+  if (!read || read.complete) return [];
+  const again = 'Midas’ta Emir geçmişini açık bırakıp “Midas’ın Tamamını Yeniden Oku”ya bas.';
+  return [
+    read.missing ? `Midas ${read.total ? `${num(read.total)} emir gösteriyor, ` : ''}${num(read.missing)} emir okunamadı. ${again}` : '',
+    read.unread?.length ? `Bilgisi eksik okunan emir: ${listed(read.unread)}. Bu emirler kaydedilmedi; Midas’ta bakıp elle ekle.` : '',
+    read.unknown?.length ? `Tanınmayan emir durumu: ${listed(read.unknown.map((status) => `“${status}”`))}. Bu emirler kaydedilmedi; gerçekleştilerse elle ekle.` : '',
+    read.dropped ? `${num(read.dropped)} gerçekleşmiş emir, aynı saniyede verilmiş birebir aynı başka bir emirle tek sayıldı. Midas’ta iki ayrı emirse birini elle ekle.` : '',
+  ].filter(Boolean);
 }
 
 /**
@@ -96,20 +166,6 @@ export function orderBehindFlow(flow, trades, rateOf = () => 1) {
     .filter((item) => Math.abs(item.value - size) <= size * 0.1)
     .sort((a, b) => Math.abs(a.value - size) - Math.abs(b.value - size));
   return candidates[0] || null;
-}
-
-/** Tarama kaydında aynı emir iki kez durabilir (fiyatı ya da saati sonradan düzelmiş); tek sayılır. */
-function withoutRepeats(scanTrades) {
-  const times = new Map();
-  for (const t of scanTrades || []) {
-    const key = tradeKey(t);
-    if (!times.has(key)) times.set(key, new Map());
-    times.get(key).set(tradeSeconds(t.time), t);
-  }
-  return [...times.values()].flatMap((byTime) => {
-    if (byTime.size > 1) byTime.delete(null);
-    return [...byTime.values()];
-  });
 }
 
 /** Bir para hareketini sonradan geri alan, ters yönde ve aynı büyüklükteki hareket. */
@@ -149,13 +205,15 @@ export function flowWarnings({ flows = [], pending = null, trades = [], scanTrad
 /**
  * @param trades      hesaptaki işlem kayıtları (midasTxCloud)
  * @param scanTrades  taramalarda okunan emirler (scanRebuild.trades)
+ * @param manual      elle girilen işlemler; lastRead: son okumaların dökümü ({ stock, crypto }, bkz. summarizeRead)
  * @param dropped     kullanıcı silmeden kayıtlardan düşen işlemler; removed: kullanıcının sildiği işlemlerin anahtarları
  * @param flows, pending  para giriş/çıkışı kayıtları ve bekleyen soru
  * @param priceFits   (code, date, price, currency) → true/false/null; rateOf: gün → USD/TRY
  * @returns {{status: 'ok'|'warn'|'error', title: string, detail: string}[]}
  */
 export function tradeChecks({
-  trades = [], scanTrades = [], dropped = [], removed = [], positions = null, baselineRows = {}, start = '', scanAt = '',
+  trades = [], manual = [], scanTrades = [], dropped = [], removed = [], lastRead = {}, positions = null,
+  baselineRows = {}, start = '', scanAt = '',
   flows = [], pending = null, today = '', skip = () => false, priceFits = () => null, rateOf = () => 1,
 }) {
   if (!trades.length) return [];
@@ -165,7 +223,7 @@ export function tradeChecks({
   const byHand = new Set(removed);
 
   if (positions) {
-    const { wrong, onTheWay, compared } = compareUnits({ trades, positions, baselineRows, start, scanAt, skip });
+    const { wrong, onTheWay, compared } = compareUnits({ trades, manual, positions, baselineRows, start, scanAt, skip });
     const waiting = onTheWay.length
       ? ` Hesaba henüz geçmemiş emir: ${listed(onTheWay.flatMap((item) => item.trades.map(describe)))}.` : '';
     add(wrong.length ? 'error' : 'ok', 'Adetler Midas ile aynı',
@@ -174,19 +232,39 @@ export function tradeChecks({
         : `${compared} varlığın kayıtlı işlemleri Midas’taki adedi veriyor.${waiting}`);
   }
 
+  const unbought = salesWithoutPurchase({ trades, manual, baselineRows, start, skip });
+  add(unbought.length ? 'error' : 'ok', 'Her satışın alışı kayıtlı',
+    unbought.length ? `${listed(unbought.map((s) => `${day(s.date)} ${s.code} satışının ${num(s.units)} adedi`))}: alışı kayıtlarda yok, kârı/zararı hesaplanmadı. ${reread} Yine gelmezse alışı elle ekle (bölünme ya da bedelsiz hisse de olabilir).`
+      : 'Takip başlangıcından beri satılan her adedin alışı biliniyor.');
+
+  const reads = [['Yatırım', lastRead?.stock], ['Kripto', lastRead?.crypto]].filter(([, read]) => read);
+  if (reads.length) {
+    const lacking = reads.filter(([, read]) => readProblems(read).length);
+    const total = reads.map(([name, read]) => `${name}: ${read.total && !read.stoppedEarly ? `${num(read.total)} emrin hepsi` : `${num(read.seen)} emir`}`);
+    add(lacking.some(([, read]) => read.missing) ? 'error' : lacking.length ? 'warn' : 'ok', 'Son Midas okuması eksiksiz',
+      lacking.length ? lacking.map(([name, read]) => `${name} (${day(read.at)}): ${readProblems(read).join(' ')}`).join(' ')
+        : `Okunan emir sayısı Midas’ın gösterdiği sayıyla aynı. ${total.join(' · ')}.`);
+  }
+
+  const typedTwice = manual.filter((m) => !skip(m.code) && trades.some((t) => tradeKey(t) === tradeKey(m)));
+  if (typedTwice.length) {
+    add('warn', 'Elle girilen işlem iki kez yazılmamış',
+      `${listed(typedTwice.map(describe))}: aynı işlem Midas’tan da okunmuş. Tek işlemse İşlemler’den elle girdiğini sil.`);
+  }
+
   const scanned = withoutRepeats(scanTrades);
-  const unsaved = missingTrades(scanned, trades).filter((t) => !byHand.has(tradeKey(t)));
+  const unsaved = missingTrades(scanned, [...trades, ...manual]).filter((t) => !byHand.has(tradeKey(t)));
   add(unsaved.length ? 'error' : 'ok', 'Taramada okunan işlemler kayıtlı',
     unsaved.length ? `Midas’ta okunup listeye girmeyen ${unsaved.length} işlem: ${listed(unsaved.map(describe))}. Kârı/zararı hesaba katılmıyor. ${reread}`
       : scanned.length ? `Son taramalarda okunan ${scanned.length} işlemin hepsi listede.` : 'Kontrol edilecek yeni tarama işlemi yok.');
 
-  const verdicts = trades.map((t) => ({ t, fits: priceFits(t.code, t.date, t.price, t.currency) }));
+  const verdicts = trades.map((t) => ({ t, fits: priceFits(t.code, t.date, t.price, t.currency) ?? fitsOtherTrades(t, trades) }));
   const odd = verdicts.filter((v) => v.fits === false).map((v) => v.t);
   const priced = verdicts.filter((v) => v.fits !== null).length;
   if (priced) {
     add(odd.length ? 'error' : 'ok', 'İşlem fiyatları o günün fiyatına uyuyor',
       odd.length ? `${listed(odd.map(describe))}: fiyat o günkü piyasa fiyatından çok farklı. Kod yanlış okunmuş olabilir (hisse bölündüyse sorun yok). ${reread}`
-        : `Fiyatı bilinen ${priced} işlemin hepsi o günün fiyatına yakın.`);
+        : `Karşılaştırılabilen ${priced} işlemin hepsi o günlerin fiyatına yakın.`);
   }
 
   const lost = missingTrades(dropped, trades).filter((t) => !byHand.has(tradeKey(t)));

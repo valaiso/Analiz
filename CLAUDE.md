@@ -30,7 +30,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Vergi | `tax.js` (FIFO stopaj), `tax-report.js` (beyan sınırları) |
 | Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 görünüm) |
 | Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
-| Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları); sonuç Ayarlar'da |
+| Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları, `summarizeRead`: okumanın eksikleri); sonuç Ayarlar'da |
 | Yedek | `store.js` (`exportJSON`, `importJSON`), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
 | Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
@@ -45,7 +45,7 @@ fonksiyon adıyla ara. Hiçbir dosya 1000 satırı geçmesin; geçecekse böl.
   `funds-lite.json`'u, tam listeyi gerektiğinde (`ensureFullFunds`) alır. Veritabanı Actions önbelleğindedir.
 - **Kaynaklar:** TEFAS, yfinance, Borsa İstanbul, Yahoo, TCMB EVDS; fon ücreti ve stopaj TEFAS Quant'ın `funds.json`'undan.
 - **Midas:** tarayıcı eklentisi `window.postMessage` ile (`ANALIZ_MIDAS_EXTENSION` kanalı) gönderir. Eklentinin kodu bu dalda değil,
-  `origin/midas-reader` dalındadır.
+  `origin/midas-reader` dalındadır. Site, `midas-import.js` → `REQUIRED_READER_VERSION`'dan eski eklentiyle okumaz; okuma biçimi değişirse ikisi birlikte yükseltilir.
 - **Canlı fiyat:** bilgisayarda eklenti, yoksa `live-quotes` fonksiyonu.
 - **Bulut:** `portfolio_state` tablosunda kullanıcı başına tek satır (`state_json`). `persist()` → damgalama → `enqueueCloudSave`; bulut bu arada
   değiştiyse yazmadan önce birleştirilir. Geri yükleme ve sıfırlama yeni bir dönem (`syncEpoch`) başlatır.
@@ -78,6 +78,8 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 - **Gerçek hesapla deneme yapma.** `portfolio_state` geçmiş tutmaz; gece yedeği (`daily-backup.sql`) en fazla bir önceki geceye döndürür. Denemeyi testlerde uydurma veriyle yap.
 - **Midas aktarımı kayıtlı işlemi silmez.** Satılan ya da fiyatı bulunamayan varlığın işlemleri de durur; silinirse satışın kârı/zararı
   kaybolur. Kayıt yalnızca kullanıcı isterse silinir. Midas satırlarında emir kimliği yoktur; eşleştirme gün, kod, adet, fiyat ve saatledir.
+- **Okuyucu hiçbir emri sessizce atlamaz.** Görülen emir sayısı Midas'ın sayfa göstergesiyle karşılaştırılır; eksik, tanınmayan ya da okunamayan
+  satır `readReport` ile bildirilir. Kısmi emirde Durum'daki gerçekleşen adet alınır. Fiyat, kuruşa yuvarlı sütundan değil Toplam ÷ adetten bulunur.
 - `store-*.js` dosyaları `createX(store)` biçimindedir; modül düzeyinde durum tutma, testler her cihaza ayrı durum kurar.
 - Aynı gün alım satımda saat yoksa alış satıştan önce sayılır. Hafta sonu değeri cumaya yazılır. Takip başlangıcından önceki veri gösterilmez.
 - Tahvil değeri iki ödeme arasında sabittir; alış para girişi, kupon para çıkışı sayılır (`bonds.js` başındaki açıklama).

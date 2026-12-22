@@ -218,7 +218,8 @@ export function runDataChecks(input) {
 
   // 9) Onay bekleyen para hareketi / eşleşmeyen satış
   if (pending) add('warn', 'Onay bekleyen para hareketi', `Panelin üstündeki "para eklendi mi?" sorusunu yanıtla (${tl(pending.amount)}).`);
-  if (oversold.length) add('warn', 'Alış kaydı eksik satış', `${oversold.join(', ')}: satılan adet kayıtlı alışlardan fazla.`);
+  // Midas kaydı varsa aynı denetimi tradeChecks hesaptaki kopyayla yapar (telefonda da).
+  if (oversold.length && !tradeRecords?.trades?.length) add('warn', 'Alış kaydı eksik satış', `${oversold.join(', ')}: satılan adet kayıtlı alışlardan fazla.`);
 
   // 10) İşlem kayıtları: kaybolan, kodu yanlış okunan ya da hesaba henüz geçmemiş işlem var mı?
   if (tradeRecords) checks.push(...tradeChecks({ ...tradeRecords, baselineRows: baseline?.rows, start, flows, pending, today }));

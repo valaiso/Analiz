@@ -7,7 +7,7 @@ import { stampChanges, mergeStates, recomputeDetectedAmounts, withBaseAmounts } 
 import { tradingDateFor, createValueRecords } from './store-values.js';
 import { createFlowRecords } from './store-flows.js';
 import { createMidasSnapshot } from './store-midas.js';
-import { planMidasMerge, missingTrades, tradeKey } from './midas-merge.js';
+import { planMidasMerge, missingTrades, samePrice, tradeKey } from './midas-merge.js';
 import { createTrackingRecords } from './store-tracking.js';
 
 const KEY = 'tefas-portfoy-v1';
@@ -137,7 +137,19 @@ function noteDroppedTrades(previous, next, superseded, intended) {
 export const tradeRecords = () => ({
   trades: state.midasTxCloud || [], scanTrades: scanRebuild().trades,
   dropped: state.midasTxDropped || [], removed: state.midasTxRemoved || [],
+  manual: state.tx, lastRead: state.midasLastRead || {},
 });
+
+/**
+ * Son emir okumasının dökümü (summarizeRead); eksik okuma her cihazda veri kontrolünde görünür. account: 'stock' | 'crypto'.
+ * Yalnızca yeni sayfaları okuyan bir okuma, önceki okumanın bildirdiği eksiği gideremez; o bildirim kalır.
+ */
+export function recordMidasRead(account, read) {
+  const previous = state.midasLastRead?.[account];
+  if (previous && !previous.complete && read.complete && read.stoppedEarly) return;
+  state.midasLastRead = { ...(state.midasLastRead || {}), [account]: read };
+  persist();
+}
 
 /** Kullanıcının kendi sildiği Midas işlemleri: veri kontrolü bunları eksik saymaz. */
 function rememberRemoved(trades) {
@@ -288,7 +300,14 @@ function transactionFingerprint(tx) {
 
 /** Okunan Midas satırlarını kayıt biçimine çevirir; eksik, hatalı ve iki kez okunmuş satırları ayıklar. */
 function midasRecords(rows) {
-  const manual = new Set(state.tx.map(transactionFingerprint));
+  // Elle girilmiş işlem Midas'ta da okunursa iki kez yazılmaz. Elle girilende fiyat kuruşa yuvarlı, kesinti
+  // farklı olabilir; her elle giriş en fazla bir emrin karşılığıdır.
+  const manual = [...state.tx];
+  const typedByHand = (record) => {
+    const index = manual.findIndex((tx) => tradeKey(tx) === tradeKey(record) && samePrice(tx.price, record.price));
+    if (index >= 0) manual.splice(index, 1);
+    return index >= 0;
+  };
   const siblings = new Set((rows || []).filter((tx) => Number(tx.price) !== 1)
     .map((tx) => [String(tx.date || ''), String(tx.code || '').trim().toLocaleUpperCase('tr'), tx.type === 'SAT' ? 'SAT' : 'AL', Number(tx.units)].join('|')));
   const ids = new Set();
@@ -320,9 +339,10 @@ function midasRecords(rows) {
       record.sourceId && other.sourceId ? false : !record.time || !other.time || record.time === other.time));
     if (!record.date || !record.code || !(record.units > 0) || !(record.price > 0)
       || isPhantomMidasFill(record, siblings) || GENERIC_CRYPTO_CODES.has(record.code.toLocaleUpperCase('en-US'))
-      || manual.has(fingerprint) || twice) { skipped += 1; continue; }
+      || twice) { skipped += 1; continue; }
     if (record.sourceId) ids.add(record.sourceId);
     seen.set(fingerprint, [...(seen.get(fingerprint) || []), record]);
+    if (typedByHand(record)) { skipped += 1; continue; }
     sourceRows.set(record, tx);
     records.push(record);
   }
@@ -526,7 +546,7 @@ const istanbulDay = (iso) => {
 // her cihazın (store.js'in ayrı kopyası) kendi durumu olur. Getter, içe aktarma/sıfırlamadan sonraki yeni durumu verir.
 const records = {
   get state() { return state; },
-  persist, trackingStart, afterTrackingStart, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES,
+  persist, trackingStart, afterTrackingStart, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES, tradePriceFits,
 };
 const {
   valueHistory, recordPortfolioValue, settleRecordedValues, monthlySnapshots, recordMonthlySnapshot,

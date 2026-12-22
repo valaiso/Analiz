@@ -12,7 +12,9 @@ export async function requestServerLiveQuotes(codes = [], cryptoCodes = []) {
   if (!data?.ok) throw new Error(data?.error || 'Canlı fiyatlar alınamadı.');
   return data.quotes || {};
 }
-const REQUIRED_READER_VERSION = '0.28.6';
+// 0.32.0: kısmen gerçekleşen emirler, tam fiyat ve okumanın dökümü (readReport). Daha eskisi emir atlayabilir.
+const REQUIRED_READER_VERSION = '0.32.0';
+const RELOAD_STEPS = 'Edge’de edge://extensions sayfasını aç, “Analiz · Midas işlem aktarımı” kartında Yenile’ye (Yeniden yükle) bas; sonra Midas ve Analiz sekmelerini yenile (F5).';
 
 function compareVersions(left, right) {
   const a = String(left || '').split('.').map((part) => Number(part) || 0);
@@ -28,7 +30,7 @@ function requestReaderVersion(timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       window.removeEventListener('message', receive);
-      reject(new Error(`Midas eklentisinin sürümü doğrulanamadı. ${REQUIRED_READER_VERSION} paketini yükleyip Midas ve Analiz sekmelerini yenileyin.`));
+      reject(new Error(`Midas eklentisi bu sekmede yanıt vermedi. Önce Midas ve Analiz sekmelerini yenile (F5) ve yeniden dene. Olmazsa: ${RELOAD_STEPS} Eklenti yalnızca kurulu olduğu tarayıcıda çalışır.`));
     }, timeoutMs);
     function receive(event) {
       if (event.source !== window || event.origin !== location.origin) return;
@@ -38,9 +40,9 @@ function requestReaderVersion(timeoutMs = 5000) {
       window.removeEventListener('message', receive);
       const version = data.response?.extensionVersion;
       if (!data.response?.ok || !version) {
-        reject(new Error('Midas eklentisinin sürümü okunamadı. Güncel paketi yükleyip Midas ve Analiz sekmelerini yenileyin.'));
+        reject(new Error(`Midas eklentisinin sürümü okunamadı. ${RELOAD_STEPS}`));
       } else if (compareVersions(version, REQUIRED_READER_VERSION) < 0) {
-        reject(new Error(`Yüklü Midas eklentisi ${version}; gereken sürüm ${REQUIRED_READER_VERSION}. Actions artifact'ındaki yeni paketi yükleyip Midas ve Analiz sekmelerini yenileyin.`));
+        reject(new Error(`Midas eklentisi eski (${version}); ${REQUIRED_READER_VERSION} gerekiyor, eskisi bazı emirleri atlıyor. ${RELOAD_STEPS}`));
       } else resolve(version);
     }
     window.addEventListener('message', receive);
@@ -80,6 +82,8 @@ export function requestMidasHistory(knownCodes = [], localAssets = [], fundCodes
         rows: data.response.rows || [],
         scannedPages: data.response.scannedPages || 1,
         unmatchedCount: data.response.unmatchedCount || 0,
+        // Kaç emir görüldü, kaçı okunamadı, tanınmayan durumlar (bkz. trade-checks.js summarizeRead).
+        readReport: data.response.readReport || null,
         accountSummary: data.response.accountSummary || null,
         positions: data.response.positions || [],
         positionsCaptured: data.response.positionsCaptured === true,

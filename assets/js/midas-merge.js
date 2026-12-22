@@ -11,6 +11,12 @@ const upper = (value) => String(value || '').trim().toLocaleUpperCase('tr');
 const typeOf = (row) => (row?.type === 'SAT' ? 'SAT' : 'AL');
 const close = (a, b) => Math.abs(Number(a) - Number(b)) <= Math.max(1e-9, Math.abs(Number(b)) * 1e-9);
 
+/**
+ * Birim fiyat aynı mı: Midas fiyatı kuruşa yuvarlar, okuyucu (0.32 ve sonrası) tam fiyatı "Toplam"dan bulur;
+ * aynı emrin iki okunuşu yarım kuruşa kadar ayrılabilir.
+ */
+export const samePrice = (a, b) => close(a, b) || Math.abs(Number(a) - Number(b)) <= 0.0051;
+
 /** "9:58" ile "09:58:00" aynı saattir; okunamayan saat boş sayılır. */
 export function tradeSeconds(time) {
   const m = String(time || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
@@ -41,13 +47,26 @@ const RULES = [
   (s, r) => sameOrder(s, r) && close(s.units, r.units) && sameTime(s, r),
   // Saati farklı okunmuş aynı emir (okuyucunun sürümü değişince saat biçimi değişebilir).
   (s, r) => sameOrder(s, r) && close(s.units, r.units) && close(s.price, r.price),
-  // Parça parça gerçekleşen emrin adedi sonradan büyür.
-  (s, r) => sameOrder(s, r) && close(s.price, r.price) && bothTimed(s, r) && sameTime(s, r)
-    && Number(r.units) > Number(s.units),
+  // Parça parça gerçekleşen emrin adedi sonradan büyür; ortalama fiyatı da biraz değişebilir.
+  (s, r) => sameOrder(s, r) && bothTimed(s, r) && sameTime(s, r) && Number(r.units) > Number(s.units)
+    && Math.abs(Number(r.price) - Number(s.price)) <= Number(s.price) * 0.1,
 ];
 /** Kodu dışında her şeyi aynı olan emir: iki okumadan birinde kod yanlış okunmuş. */
 const codeMisread = (s, r) => s.date === r.date && upper(s.code) !== upper(r.code) && typeOf(s) === typeOf(r)
-  && close(s.units, r.units) && close(s.price, r.price) && bothTimed(s, r) && sameTime(s, r);
+  && close(s.units, r.units) && samePrice(s.price, r.price) && bothTimed(s, r) && sameTime(s, r);
+
+/**
+ * Fiyat geçmişi olmayan varlıkta fiyat, aynı kodun yakın günlerdeki öbür işlemlerine uyuyor mu? Kodu yanlış okunan
+ * işlemin fiyatı onların katlarca üstünde ya da altındadır. Karşılaştıracak en az iki işlem yoksa null.
+ */
+export function fitsOtherTrades(row, trades) {
+  const at = Date.parse(row.date);
+  const prices = (trades || []).filter((t) => t !== row && upper(t.code) === upper(row.code) && Number(t.price) > 0
+    && Math.abs(Date.parse(t.date) - at) <= 15 * 86400000).map((t) => Number(t.price)).sort((a, b) => a - b);
+  if (prices.length < 2) return null;
+  const middle = prices[Math.floor(prices.length / 2)];
+  return Number(row.price) < middle * 2 && Number(row.price) > middle / 2;
+}
 
 /**
  * @param stored    kayıtlı Midas işlemleri
@@ -72,7 +91,7 @@ export function planMidasMerge(stored, incoming, priceFits = () => null) {
       return false;
     });
   };
-  const fits = (row) => priceFits(upper(row.code), row.date, Number(row.price), row.currency || '');
+  const fits = (row) => priceFits(upper(row.code), row.date, Number(row.price), row.currency || '') ?? fitsOtherTrades(row, stored);
   const recoded = [];
   const misread = [];
   const settleCode = (pair) => {
@@ -89,6 +108,20 @@ export function planMidasMerge(stored, incoming, priceFits = () => null) {
 /** Saatten bağımsız işlem anahtarı: aynı gün, kod, yön ve adet. */
 export const tradeKey = (t) => [String(t.date || '').slice(0, 10), upper(t.code), typeOf(t),
   Math.round(Number(t.units) * 1e8) / 1e8].join('|');
+
+/** Tarama kaydında aynı emir iki kez durabilir (fiyatı ya da saati sonradan düzelmiş); son okunuşu kalır. */
+export function withoutRepeats(scanTrades) {
+  const times = new Map();
+  for (const t of scanTrades || []) {
+    const key = `${t.account || ''}|${tradeKey(t)}`;
+    if (!times.has(key)) times.set(key, new Map());
+    times.get(key).set(tradeSeconds(t.time), t);
+  }
+  return [...times.values()].flatMap((byTime) => {
+    if (byTime.size > 1) byTime.delete(null);
+    return [...byTime.values()];
+  });
+}
 
 /** list'te olup others'ta karşılığı olmayan işlemler (aynı anahtardan kaç tane varsa o kadarı aranır). */
 export function missingTrades(list, others) {

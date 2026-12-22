@@ -3,10 +3,11 @@
    verir. Diğer modüller bu fonksiyonları store.js üzerinden içe aktarır. */
 
 import { tradingDateFor } from './store-values.js';
+import { planMidasMerge, withoutRepeats } from './midas-merge.js';
 
-/** store: { state (o anki durum), persist, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES } — store.js'in kendisi. */
+/** store: { state (o anki durum), persist, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES, tradePriceFits } — store.js'in kendisi. */
 export function createFlowRecords(store) {
-  const { persist, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES } = store;
+  const { persist, uid, isPhantomMidasFill, istanbulDay, GENERIC_CRYPTO_CODES, tradePriceFits } = store;
 
   /* ------------------------------------------------------ para giriş / çıkışı */
 
@@ -131,7 +132,7 @@ export function createFlowRecords(store) {
 
   /** Hiçbir pencerenin kullanmadığı ve son taramadan önceki emirler atılır. */
   function prunedScanTrades(trades, windows) {
-    return trades.filter((t) => {
+    return withoutRepeats(trades).filter((t) => {
       const since = lastScanDay(t.account);
       if (!since || t.date >= since) return true;
       return windows.some((w) => w.account === t.account
@@ -155,6 +156,8 @@ export function createFlowRecords(store) {
     const siblings = new Set(rows.filter((row) => Number(row?.price) !== 1)
       .map((row) => [String(row.date || '').slice(0, 10), norm(row).code, norm(row).type, Number(row.units)].join('|')));
     const byKey = new Map(current.trades.map((t) => [t.k, t]));
+    const readNow = new Set();   // bu okumada görülen emirler
+    const fresh = new Map();     // bunlardan kayıtta olmayanlar
     let changed = 0;
     for (const row of rows) {
       if (!row || row.missing?.length) continue;
@@ -172,8 +175,19 @@ export function createFlowRecords(store) {
       const k = row.sourceId ? `id:${row.sourceId}`
         : [trade.date, trade.time, code, type, trade.units, trade.price].join('|');
       const next = { k, ...trade };
+      readNow.add(k);
+      if (!byKey.has(k)) { fresh.set(k, next); continue; }
       if (JSON.stringify(byKey.get(k)) === JSON.stringify(next)) continue;
       byKey.set(k, next);
+      changed += 1;
+    }
+    // Aynı emrin önceki okunuşu (yuvarlak fiyat, henüz dolmamış adet, yanlış kod) yenisiyle değişir; ikisi
+    // birden kalırsa aradaki günlere iki kez yazılırdı.
+    const { added, matched, recoded } = planMidasMerge(
+      [...byKey.values()].filter((t) => t.account === account && !readNow.has(t.k)), [...fresh.values()], tradePriceFits);
+    for (const { existing } of [...matched, ...recoded]) byKey.delete(existing.k);
+    for (const trade of [...added, ...matched.map((pair) => pair.record), ...recoded.map((pair) => pair.record)]) {
+      byKey.set(trade.k, trade);
       changed += 1;
     }
     if (!changed) return 0;
