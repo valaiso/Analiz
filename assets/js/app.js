@@ -16,7 +16,7 @@ import { lastDataChecks } from './verify.js';
 import { syncPushSubscription, initPushButton } from './push.js';
 import { needsIntradayQuote } from './asset-groups.js';
 import { supabase } from './supabase-client.js';
-import { applyTheme, blueMode, isAtlas } from './theme.js';
+import { applyTheme, isAtlas } from './theme.js';
 import { renderPanel } from './views/panel.js';
 import { renderDagilim } from './views/dagilim.js';
 import { renderKiyaslama } from './views/kiyaslama.js';
@@ -553,17 +553,6 @@ async function refresh() {
   }
 }
 
-/* --------------------------------------------------------------------- tema */
-
-/** Üst çubuktaki ◐: Mavi temanın gece/gündüz ayarı (siyah temalarda düğme gizlidir). */
-function cycleBlueMode() {
-  const order = ['auto', 'light', 'dark'];
-  const next = order[(order.indexOf(blueMode()) + 1) % order.length];
-  setSetting('theme', next);
-  applyTheme();
-  toast({ auto: 'Görünüm: sistem ayarı', light: 'Görünüm: açık', dark: 'Görünüm: koyu' }[next]);
-}
-
 /* ------------------------------------------------------------------ yönlendirme */
 
 function setActiveTab(view) {
@@ -712,7 +701,6 @@ async function boot() {
   if (sidebar) sidebar.hidden = true;
   if (footer) footer.hidden = true;
 
-  $('#themeBtn').addEventListener('click', cycleBlueMode);
   $('#settingsBtn').addEventListener('click', () => navigate('ayarlar'));
   initPushButton($('#pushBtn'), toast);
   $('#refreshBtn').addEventListener('click', refresh);

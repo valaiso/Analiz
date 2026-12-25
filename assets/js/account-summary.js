@@ -1,4 +1,4 @@
-/* Hesabın varlık sınıflarına göre kısa özeti: Atlas düzenindeki dağılım listesi, halka ve yeşil bantlar
+/* Hesabın varlık sınıflarına göre kısa özeti: Atlas düzenindeki dağılım listesi, halka ve renkli bantlar
    bunu kullanır (views/atlas.js). Tasfiyedeki fonlar öbür hesaplarda olduğu gibi katılmaz. */
 
 import { isNum } from './util.js';

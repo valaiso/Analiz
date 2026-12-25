@@ -25,7 +25,7 @@ function defaultState() {
     profiles: [{ id: 'ana', name: 'Portföyüm' }],
     tx: [],
     marketAssets: [],
-    settings: { theme: 'auto', riskFree: 40, costMethod: 'ortalama', bondCouponTaxPct: 0 },
+    settings: { riskFree: 40, costMethod: 'ortalama', bondCouponTaxPct: 0 },
   };
 }
 

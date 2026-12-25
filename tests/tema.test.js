@@ -11,8 +11,13 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 const html = read('index.html');
 const css = read('assets/css/themes.css');
 const atlasCss = read('assets/css/atlas.css');
-const BLACK = ['grafit', 'yesil', 'mor'];
-const ATLAS = { atlas: 'light', 'atlas-gece': 'dark' };
+const ATLAS = {
+  atlas: { 'data-theme': 'light', 'data-palette': 'atlas' },
+  'atlas-gece': { 'data-theme': 'dark', 'data-palette': 'atlas' },
+  'atlas-grafit': { 'data-theme': 'dark', 'data-palette': 'atlas', 'data-tone': 'grafit' },
+};
+const GRAFIT = { 'data-theme': 'dark', 'data-palette': 'grafit' };
+const REMOVED = ['mavi', 'yesil', 'mor'];
 
 /** <html> öğesinin yerine geçer; index.html'deki başlangıç öznitelikleriyle kurulur. */
 function fakeRoot() {
@@ -24,10 +29,8 @@ function fakeRoot() {
   };
 }
 
-function applied(palette, mode) {
+function applied(palette, root = fakeRoot()) {
   store.setSetting('palette', palette);
-  store.setSetting('theme', mode);
-  const root = fakeRoot();
   const bar = {};
   document.documentElement = root;
   document.querySelector = () => ({ setAttribute: (name, value) => { bar[name] = value; } });
@@ -35,9 +38,9 @@ function applied(palette, mode) {
   return { attrs: root.attrs, bar: bar.content };
 }
 
-/** Bir temanın renk değişkenleri. */
-function palette(key, { source = css, name = key, mode = 'dark' } = {}) {
-  const block = source.match(new RegExp(`html\\[data-theme="${mode}"\\]\\[data-palette="${name}"\\][^{]*\\{([^}]*)\\}`))[1];
+/** Bir temanın renk değişkenleri (Ayarlar'daki önizlemeyle aynı blokta yazılır). */
+function palette(key) {
+  const block = `${css}${atlasCss}`.match(new RegExp(`\\.theme-preview\\[data-palette="${key}"\\] \\{([^}]*)\\}`))[1];
   return Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 }
 
@@ -49,38 +52,29 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-test('Ana tema Grafit: seçim yoksa ya da tanınmıyorsa Grafit geçerli', () => {
+test('Ana tema Grafit: seçim yoksa, tanınmıyorsa ya da kaldırılmış bir temaysa Grafit geçerli', () => {
   assert.equal(currentTheme().key, 'grafit');
-  store.setSetting('palette', 'bilinmeyen');
-  assert.equal(currentTheme().key, 'grafit');
+  for (const key of ['bilinmeyen', ...REMOVED]) {
+    assert.deepEqual(applied(key).attrs, GRAFIT, key);
+    assert.equal(currentTheme().key, 'grafit', key);
+    assert.equal(isAtlas(), false, key);
+  }
   assert.match(html, /<html lang="tr" data-theme="dark" data-palette="grafit">/);
 });
 
-test('Ayarlardaki temalar: Grafit, Mavi, Yeşil, Mor, Atlas ve Atlas Gece', () => {
-  assert.deepEqual(THEMES.map((theme) => theme.label), ['Grafit', 'Mavi', 'Yeşil', 'Mor', 'Atlas', 'Atlas Gece']);
+test('Ayarlardaki temalar: Grafit, Atlas, Atlas Gece ve Atlas Grafit', () => {
+  assert.deepEqual(THEMES.map((theme) => theme.label), ['Grafit', 'Atlas', 'Atlas Gece', 'Atlas Grafit']);
   for (const { key } of THEMES) {
     assert.ok(`${css}${atlasCss}`.includes(`.theme-preview[data-palette="${key}"]`), `${key}: önizleme rengi`);
   }
 });
 
-test('Atlas açık ve gece olarak iki temadır; gece/gündüz ayarından etkilenmez, düzeni yalnızca onlarda açılır', () => {
-  for (const [key, mode] of Object.entries(ATLAS)) for (const setting of ['auto', 'light', 'dark']) {
-    assert.deepEqual(applied(key, setting).attrs, { 'data-theme': mode, 'data-palette': 'atlas' });
-    assert.equal(isAtlas(), true);
+test('Atlas üç renktedir; düzeni yalnızca onlarda açılır ve temadan temaya geçince önceki temanın izi kalmaz', () => {
+  const root = fakeRoot();
+  for (const key of ['atlas-grafit', 'atlas-gece', 'atlas-grafit', 'atlas', 'atlas-grafit', 'grafit', 'atlas']) {
+    assert.deepEqual(applied(key, root).attrs, ATLAS[key] || GRAFIT, key);
+    assert.equal(isAtlas(), key !== 'grafit', key);
   }
-  for (const key of [...BLACK, 'mavi']) {
-    applied(key, 'auto');
-    assert.equal(isAtlas(), false, key);
-  }
-});
-
-test('Siyah temalar gece/gündüz ayarından etkilenmez; Mavi eski görünümü ve ayarı korur', () => {
-  for (const key of BLACK) for (const mode of ['auto', 'light', 'dark']) {
-    assert.deepEqual(applied(key, mode).attrs, { 'data-theme': 'dark', 'data-palette': key });
-  }
-  assert.deepEqual(applied('mavi', 'auto').attrs, {});
-  assert.deepEqual(applied('mavi', 'light').attrs, { 'data-theme': 'light' });
-  assert.deepEqual(applied('mavi', 'dark').attrs, { 'data-theme': 'dark' });
 });
 
 test('Açılıştaki ilk çizim (index.html) seçili temayla aynıdır', () => {
@@ -92,34 +86,30 @@ test('Açılıştaki ilk çizim (index.html) seçili temayla aynıdır', () => {
     });
     return root.attrs;
   };
-  assert.deepEqual(firstPaint(null), { 'data-theme': 'dark', 'data-palette': 'grafit' });
-  assert.deepEqual(firstPaint('bozuk|kayıt'), { 'data-theme': 'dark', 'data-palette': 'grafit' });
-  for (const { key } of THEMES) for (const mode of ['auto', 'light', 'dark']) {
-    const { attrs } = applied(key, mode);
-    assert.deepEqual(firstPaint(localStorage.getItem(THEME_KEY)), attrs, `${key} · ${mode}`);
+  for (const stored of [null, '', 'bozuk|kayıt', ...REMOVED, 'mavi|dark', 'mor|auto']) assert.deepEqual(firstPaint(stored), GRAFIT, String(stored));
+  for (const { key } of THEMES) {
+    const { attrs } = applied(key);
+    assert.deepEqual(firstPaint(localStorage.getItem(THEME_KEY)), attrs, key);
+    assert.deepEqual(firstPaint(`${key}|auto`), attrs, `${key}: eski biçimli kayıt`);
   }
 });
 
-test('Siyah temalar aynı değişkenleri tanımlar; yazılar okunur, üst çubuk zeminle aynı renktedir', () => {
-  const names = Object.keys(palette('grafit')).sort();
-  for (const key of BLACK) {
-    const p = palette(key);
-    assert.deepEqual(Object.keys(p).sort(), names, key);
-    for (const ink of ['--text', '--text-dim', '--up', '--down', '--warn']) {
-      for (const ground of ['--bg', '--surface', '--surface-2']) {
-        assert.ok(contrast(p[ink], p[ground]) >= 4.5, `${key}: ${ink} / ${ground} ${contrast(p[ink], p[ground]).toFixed(2)}`);
-      }
+test('Grafit: yazılar okunur, üst çubuk zeminle aynı renktedir', () => {
+  const p = palette('grafit');
+  for (const ink of ['--text', '--text-dim', '--up', '--down', '--warn']) {
+    for (const ground of ['--bg', '--surface', '--surface-2']) {
+      assert.ok(contrast(p[ink], p[ground]) >= 4.5, `${ink} / ${ground} ${contrast(p[ink], p[ground]).toFixed(2)}`);
     }
-    assert.ok(contrast(p['--accent'], p['--surface']) >= 4.5, `${key}: vurgu / kart`);
-    assert.ok(contrast(p['--on-accent'], p['--accent']) >= 3.7, `${key}: düğme yazısı`);
-    assert.equal(THEMES.find((theme) => theme.key === key).bar, p['--bg'], `${key}: üst çubuk`);
   }
+  assert.ok(contrast(p['--accent'], p['--surface']) >= 4.5, 'vurgu / kart');
+  assert.ok(contrast(p['--on-accent'], p['--accent']) >= 3.7, 'düğme yazısı');
+  assert.equal(THEMES.find((theme) => theme.key === 'grafit').bar, p['--bg'], 'üst çubuk');
 });
 
-test('Atlas: yazılar açıkta da gecede de okunur; telefonun üst çubuğu menüyle aynı renktedir', () => {
-  const names = Object.keys(palette('atlas', { source: atlasCss, name: 'atlas', mode: 'light' })).sort();
-  for (const [key, mode] of Object.entries(ATLAS)) {
-    const p = palette(key, { source: atlasCss, name: 'atlas', mode });
+test('Atlas: yazılar üç renkte de okunur; telefonun üst çubuğu menüyle aynı renktedir', () => {
+  const names = Object.keys(palette('atlas')).sort();
+  for (const key of Object.keys(ATLAS)) {
+    const p = palette(key);
     assert.deepEqual(Object.keys(p).sort(), names, key);
     for (const name of Object.keys(palette('grafit'))) {
       if (/^--(bg|surface|text|accent|on-accent|up|down|warn|border|teal)/.test(name)) assert.ok(p[name], `${key}: ${name} tanımsız`);
@@ -135,4 +125,22 @@ test('Atlas: yazılar açıkta da gecede de okunur; telefonun üst çubuğu men�
     assert.ok(contrast(p['--on-accent'], p['--accent']) >= 4.5, `${key}: düğme yazısı`);
     assert.equal(THEMES.find((theme) => theme.key === key).bar, p['--surface'], `${key}: üst çubuk`);
   }
+});
+
+test('Atlas Grafit: sınıf ve grafik renkleri Grafit temasıyla aynıdır; bantta Atlas yeşili kalmaz', () => {
+  const [graphite, tone] = [palette('grafit'), palette('atlas-grafit')];
+  for (const name of Object.keys(graphite)) {
+    if (/^--(bg|surface|fon|hisse|etf|kripto|nakit|diger|tahvil|c\d|shade\d)/.test(name)) assert.equal(tone[name], graphite[name], name);
+  }
+  const rule = atlasCss.match(/html\[data-palette="atlas"\]\[data-tone="grafit"\] \{([^}]*)\}/)[1];
+  const own = Object.fromEntries([...rule.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  // Yedek renkle yazılmış her değişken (var(--ad, #yeşil)) burada karşılığını bulmalı.
+  const fallbacks = new Set([...atlasCss.matchAll(/var\((--[\w-]+), ?[^)]/g)].map((m) => m[1]));
+  assert.ok(fallbacks.size >= 12, `${fallbacks.size} değişken`);
+  for (const name of fallbacks) assert.ok(own[name], `${name} Atlas Grafit'te tanımsız: yeşil kalır`);
+  // Bandın koyu ve açık ucunda yazılar okunur.
+  for (const ground of tone['--hero'].match(/#[0-9a-f]{6}/g)) {
+    for (const ink of ['--band-text', '--band-warm', '--band-up', '--band-down']) assert.ok(contrast(own[ink], ground) >= 4.5, `${ink} / ${ground}`);
+  }
+  assert.ok(contrast('#ffffff', own['--button']) >= 4.5, 'düğme yazısı');
 });

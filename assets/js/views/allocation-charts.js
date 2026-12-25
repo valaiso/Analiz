@@ -241,9 +241,8 @@ export function monthlyAllocationCard(snapshots, currentMonth) {
 
 /* ------------------------------------- tek çubukta varlık sınıfları (Quant sepet çubuğu) */
 
-// Fon kategorileri için tema renginin tonları (beyaz yazı okunur kalır); Mavi temada yazılı tonlar geçerlidir.
-const FUND_SHADES = ['#123f86', '#1f5fbf', '#3b7ddd', '#0b2a5b', '#2f6fd0', '#5a8fe0']
-  .map((blue, i) => `var(--shade${i + 1}, ${blue})`);
+// Fon kategorileri için tema renginin tonları (beyaz yazı okunur kalır).
+const FUND_SHADES = [1, 2, 3, 4, 5, 6].map((step) => `var(--shade${step})`);
 
 /**
  * classes: [{ key: 'Fon'|'ETF'|..., value, rows? }] · total: portföy toplamı.

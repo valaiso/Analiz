@@ -9,7 +9,7 @@ import {
   allTransactions, daysSinceBackup, cashflows, dividends, bonds,
 } from '../store.js';
 import { sectionCard, toneCard } from './common.js';
-import { THEMES, currentTheme, blueMode, applyTheme, isAtlas } from '../theme.js';
+import { THEMES, currentTheme, applyTheme, isAtlas } from '../theme.js';
 import { lastDataChecks } from '../verify.js';
 import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, permissionPath, syncPushSubscription, registeredDeviceCount } from '../push.js';
 import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue, portfolioHistory, bondValueNative } from '../bonds.js';
@@ -172,9 +172,8 @@ function csvExportRow() {
     h('button', { class: 'btn', type: 'button', onclick: download }, '↓ CSV indir'));
 }
 
-/** Tema seçimi: önizlemeli seçenekler. Gece/gündüz ayarı yalnızca Mavi seçiliyken görünür. */
+/** Tema seçimi: önizlemeli seçenekler. */
 function themeCard(ctx) {
-  const systemDark = () => Boolean(globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches);
   const options = h('div', { class: 'theme-options', role: 'radiogroup', 'aria-label': 'Tema' }, THEMES.map((theme) => h('button', {
     class: 'theme-option', type: 'button', role: 'radio', dataset: { theme: theme.key },
     onclick: () => {
@@ -187,23 +186,14 @@ function themeCard(ctx) {
   h('span', { class: 'theme-preview', dataset: { palette: theme.key }, 'aria-hidden': 'true' },
     h('i', { class: 'tp-hero' }), h('span', { class: 'tp-row' }, h('i'), h('i'), h('i')), h('i', { class: 'tp-card' })),
   h('span', { class: 'theme-name' }, theme.label))));
-  const modeSelect = h('select', { 'aria-label': 'Mavi tema görünümü' },
-    [['auto', 'Sistem ayarı'], ['light', 'Açık'], ['dark', 'Koyu']].map(([value, label]) => h('option', { value }, label)));
-  modeSelect.addEventListener('change', () => { setSetting('theme', modeSelect.value); show(); });
-  const modeField = h('div', { class: 'form-grid', style: 'margin-top:14px' },
-    h('div', { class: 'field' }, h('label', {}, 'Görünüm'), modeSelect));
 
   function show() {
     applyTheme();
     const selected = currentTheme().key;
-    const mode = blueMode();
     for (const option of options.children) option.setAttribute('aria-checked', String(option.dataset.theme === selected));
-    options.querySelector('[data-palette="mavi"]').dataset.mode = mode === 'dark' || (mode === 'auto' && systemDark()) ? 'dark' : 'light';
-    modeSelect.value = mode;
-    modeField.hidden = selected !== 'mavi';
   }
   show();
-  return sectionCard('Tema', 'Seçimin diğer cihazlarında da geçerli olur', options, modeField);
+  return sectionCard('Tema', 'Seçimin diğer cihazlarında da geçerli olur', options);
 }
 
 /** Sunucunun her gece aldığı yedekler: gün seçilir ve dosya olarak indirilir (cloud-backup.js). */

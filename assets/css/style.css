@@ -1,64 +1,15 @@
-/* TEFAS Fon Analiz - tek dosya stil sayfası.
-   Renkler CSS değişkenleriyle tanımlanır; koyu tema hem sistem tercihine
-   hem de <html data-theme="..."> seçimine göre çalışır. Buradaki renkler Mavi temadır; siyah
-   temalar (Grafit, Yeşil, Mor) themes.css'tedir. */
+/* TEFAS Fon Analiz - bütün temaların ortak stil sayfası.
+   Renkler CSS değişkenleridir ve temadan gelir: Grafit themes.css'te, Atlas temaları atlas.css'te.
+   Seçili temayı <html data-theme data-palette data-tone> belirler (js/theme.js). */
 
-/* TEFAS Quant ile aynı tasarım dili: kurumsal lacivert (--brand) bantlar,
-   açık kenar menü, mavi vurgu. */
-:root, .theme-preview[data-palette="mavi"] {
-  --bg:            #f3f6fb;
-  --surface:       #ffffff;
-  --surface-2:     #eef3f9;
-  --border:        #dfe7f1;
-  --text:          #12233d;
-  --text-dim:      #6b7b91;
-  --accent:        #1f5fbf;
-  --accent-soft:   #e7f0ff;
-  --on-accent:     #fff;
-  --brand:         #0b2a5b;
-  --brand-2:       #123f86;
-  --brand-3:       #1f5fbf;
-  --hero:          linear-gradient(135deg, var(--brand) 0%, var(--brand-2) 55%, var(--brand-3) 100%);
-  --teal:          #0d9488;
-  --teal-soft:     #e3f6f3;
-  --up:            #0f9d58;
-  --up-soft:       #e3f5ec;
-  --down:          #e5484d;
-  --down-soft:     #fdeaea;
-  --warn:          #b7791f;
-  --warn-soft:     #fdf3e1;
-  --shadow:        0 1px 2px rgba(20,40,70,.035), 0 7px 22px rgba(20,40,70,.045);
-  --radius:        12px;
-  --radius-sm:     9px;
+:root {
+  --radius: 12px; --radius-sm: 9px;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-
-  /* Grafik serisi renkleri - varlık sınıfı/fon dağılımlarında sırayla kullanılır */
-  --c1: #2563eb; --c2: #ea580c; --c3: #be123c; --c4: #15803d; --c5: #7c3aed;
-  --c6: #0891b2; --c7: #ca8a04; --c8: #0f766e; --c9: #db2777; --c10: #4f46e5;
 }
 
 html[data-theme="dark"] { color-scheme: dark; }
 html[data-theme="light"] { color-scheme: light; }
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0b1120; --surface: #101827; --surface-2: #172235; --border: #1e2d43;
-    --text: #dce7f5; --text-dim: #8a9bb2; --accent: #4b8df8; --accent-soft: #172a47;
-    --teal: #2ac4b4; --teal-soft: #12302f;
-    --up: #3fb950; --up-soft: #10261a; --down: #f85149; --down-soft: #2c1618;
-    --warn: #d9a441; --warn-soft: #2b2212;
-    --shadow: 0 1px 2px rgba(0,0,0,.16), 0 8px 24px rgba(0,0,0,.12);
-  }
-}
-html[data-theme="dark"], .theme-preview[data-palette="mavi"][data-mode="dark"] {
-  --bg: #0b1120; --surface: #101827; --surface-2: #172235; --border: #1e2d43;
-  --text: #dce7f5; --text-dim: #8a9bb2; --accent: #4b8df8; --accent-soft: #172a47;
-  --teal: #2ac4b4; --teal-soft: #12302f;
-  --up: #3fb950; --up-soft: #10261a; --down: #f85149; --down-soft: #2c1618;
-  --warn: #d9a441; --warn-soft: #2b2212;
-  --shadow: 0 1px 2px rgba(0,0,0,.16), 0 8px 24px rgba(0,0,0,.12);
-}
 
 * { box-sizing: border-box; }
 
@@ -642,13 +593,13 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
 /* Renkler TEFAS Quant paletinden: lacivert aile (--brand, --brand-2, --brand-3),
    grafik serileri (--c2 turuncu, --c5 mor, --c6 camgöbeği) ve not rengi (--g-b).
    Renk yalnızca başlık bandı, simge, çizgi ve çubuklarda; veriler nötr kalır. */
-.sec-blue   { --sec: var(--brand-3); }
-.sec-teal   { --sec: #0891b2; }
-.sec-orange { --sec: #ea580c; }
-.sec-violet { --sec: #7c3aed; }
-.sec-amber  { --sec: #c58b12; }
-.sec-green  { --sec: #15803d; }
-.sec-red    { --sec: #dc2626; }
+.sec-blue, .sec-indigo, .sec-slate { --sec: var(--fon); }
+.sec-teal   { --sec: var(--etf); }
+.sec-orange { --sec: var(--hisse); }
+.sec-violet { --sec: var(--kripto); }
+.sec-amber  { --sec: var(--nakit); }
+.sec-green  { --sec: var(--up); }
+.sec-red    { --sec: var(--down); }
 .check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .check-list li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; font-size: .9375rem; }
 .check-list .ck { font-weight: 700; text-align: center; }
@@ -656,13 +607,6 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
 .check-list .ck-warn { color: #c58b12; }
 .check-list .ck-error { color: var(--down, #dc2626); }
 .check-list small { display: block; color: var(--muted, #64748b); margin-top: 2px; }
-.sec-indigo { --sec: var(--brand-2); }
-.sec-slate  { --sec: var(--brand); }
-html[data-theme="dark"] .sec-slate, html[data-theme="dark"] .sec-indigo, html[data-theme="dark"] .sec-blue { --sec: #4b8df8; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .sec-slate, :root:not([data-theme="light"]) .sec-indigo,
-  :root:not([data-theme="light"]) .sec-blue { --sec: #4b8df8; }
-}
 
 .sec { padding: 0; overflow: hidden; border-top: 3px solid var(--sec); }
 .sec:hover { border-color: color-mix(in srgb, var(--sec) 30%, var(--border)); border-top-color: var(--sec); }
@@ -846,17 +790,10 @@ html[data-theme="dark"] .sec-slate, html[data-theme="dark"] .sec-indigo, html[da
 .treemap-scale { width: 120px; height: 8px; border-radius: 99px; display: inline-block; }
 
 /* Ay ay %100 yığılmış sütunlar — sınıf renkleri (doğrulanmış palet) */
-.cls-fon { --cls: #1f5fbf; } .cls-hisse { --cls: #ea580c; } .cls-etf { --cls: #0891b2; }
-.cls-kripto { --cls: #7c3aed; } .cls-nakit { --cls: #c58b12; } .cls-diger { --cls: #64748b; }
+.cls-fon { --cls: var(--fon); } .cls-hisse { --cls: var(--hisse); } .cls-etf { --cls: var(--etf); }
+.cls-kripto { --cls: var(--kripto); } .cls-nakit { --cls: var(--nakit); } .cls-diger { --cls: var(--diger); }
 /* Tahvil: diğer sınıfların hepsinden renk körlüğünde (ΔE ≥ 8) ve normal görüşte (ΔE ≥ 15) ayrışır. */
-.cls-tahvil { --cls: #9d174d; }
-html[data-theme="dark"] .cls-fon { --cls: #3b7ddd; } html[data-theme="dark"] .cls-kripto { --cls: #8b5cf6; } html[data-theme="dark"] .cls-nakit { --cls: #b07a0e; } html[data-theme="dark"] .cls-tahvil { --cls: #c80c58; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .cls-fon { --cls: #3b7ddd; }
-  :root:not([data-theme="light"]) .cls-kripto { --cls: #8b5cf6; }
-  :root:not([data-theme="light"]) .cls-nakit { --cls: #b07a0e; }
-  :root:not([data-theme="light"]) .cls-tahvil { --cls: #c80c58; }
-}
+.cls-tahvil { --cls: var(--tahvil); }
 .stack-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .8125rem; color: var(--text); }
 .stack-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .stack-legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--cls); }

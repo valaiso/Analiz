@@ -99,9 +99,8 @@ export function feeText(code) {
     + `${isNum(meta.st) ? ` · stopaj ${pctTr(meta.st, 1)}` : ''}`;
 }
 
-// Fon türü renkleri; dağılım çubuğu ve kutucuk üst çizgisi aynı rengi taşır. Mavi temada yazılı renkler geçerlidir.
-const TYPE_COLORS = ['#1f5fbf', '#ea580c', '#7c3aed', '#0891b2', '#c58b12', '#0b2a5b', '#be123c', '#15803d']
-  .map((blue, i) => `var(--type${i + 1}, ${blue})`);
+// Fon türü renkleri; dağılım çubuğu ve kutucuk üst çizgisi aynı rengi taşır.
+const TYPE_COLORS = [1, 2, 3, 4, 5, 6, 7, 8].map((step) => `var(--type${step})`);
 
 /** Grubun günlük ve toplam kâr/zararı ile yüzdeleri (temerrüttekiler hariç). */
 export function groupPL(rows) {

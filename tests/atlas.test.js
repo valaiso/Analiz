@@ -27,7 +27,7 @@ test('Atlas’ın aradığı bölüm başlıkları görünümlerde duruyor', () 
 
 test('Atlas stilleri öbür temalara sızmaz: her kural Atlas seçimine ya da Atlas’ın kendi öğelerine bağlı', () => {
   const plain = atlasCss.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\('data:[^']*'\)/g, 'url()').replace(/@font-face\s*\{[^}]*\}/g, '');
-  const own = /^(html(\[data-theme="\w+"\])?\[data-palette="atlas"\]|\.at-|\.theme-preview\[data-palette="atlas(-gece)?"\]|\.topbar-brand$|#settingsBtn$)/;
+  const own = /^(html(\[data-theme="\w+"\])?\[data-palette="atlas"\]|\.at-|\.theme-preview\[data-palette="atlas(-gece|-grafit)?"\]|\.topbar-brand$|#settingsBtn$)/;
   // Parantez içindeki virgüller (:is(a, b)) seçici ayırmaz.
   const split = (text) => {
     const parts = [''];
