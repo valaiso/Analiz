@@ -3,10 +3,10 @@
    Sayfa 2: dağılım, katkılar, pozisyonlar ve açıklamalar. */
 
 import { h, tl, tlSigned, units as fmtUnits, isNum, fmtDate } from '../util.js';
-import { DB } from '../data.js';
-import { dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud, allTransactions, bonds } from '../store.js';
+import { DB, loadHistories } from '../data.js';
+import { dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud, allTransactions, tradeRecords, bonds } from '../store.js';
 import { declarationYear, foreignSales, dividendSummary, couponSummary, limitsFor, US_DIVIDEND_TAX } from '../tax-report.js';
-import { buildMonthlyReport, reportMonths, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
+import { buildMonthlyReport, reportMonths, reportPriceCodes, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
 import { tonedSection } from './common.js';
 import { rememberOpen } from '../screen-memory.js';
 import { portfolioHistory, portfolioFlows, snapshotsWithBonds } from '../bonds.js';
@@ -101,8 +101,8 @@ function moversTable(rows, label, reason) {
   if (!rows.length) return empty(reason);
   return table({ label, cls: 'kp-movers', fit: true, head: [['#', 'r w-rk'], ['Varlık'], ['Katkı', 'r kp-val'], ['Ay içi', 'r kp-prev']],
     rows: rows.map((row, i) => tr([td(String(i + 1), 'rk'),
-      td([h('b', {}, row.code), muted(` ${isFund(row) ? String(row.label || '').split(' · ')[0] : assetName(row)}`)], '', assetName(row)),
-      td(lira(row.contribution, true), 'r'), plain(row.monthPct, pctS(row.monthPct, 1))])) });
+      td([h('b', {}, row.code), muted(` ${[row.closed ? 'satıldı' : '', isFund(row) ? String(row.label || '').split(' · ')[0] : assetName(row)].filter(Boolean).join(' · ')}`)], '', assetName(row)),
+      td(lira(row.contribution, true), 'r'), plain(row.monthPct ?? row.returnPct, pctS(row.monthPct ?? row.returnPct, 1))])) });
 }
 
 const CLASSES = [['Fon', 'Yatırım fonları'], ['Hisse', 'Hisse senetleri'], ['ETF', 'Borsa yatırım fonları (ETF)'], ['Kripto', 'Kripto varlıklar'],
@@ -170,6 +170,8 @@ function renderReport(report, { preview }) {
     `Değerler hesaba kaydedilen günlük toplamlardan gelir (ilk kayıt ${fmtDate(report.firstDate)}); hafta sonları atlanır.`,
     report.frozenCodes.length ? `${report.frozenCodes.join(', ')} temerrüttedir; fiyatı Midas’taki değerde sabittir, getiri ve K/Z hesaplanmaz.` : '',
     'Kıyaslar: BIST 100, S&P 500 (TL), gram altın, dolar (Yahoo Finance); PPF ortalaması TEFAS para piyasası fonlarından; TÜFE TCMB/TÜİK verisinden.',
+    report.hasStartSnapshot ? 'Katkı, varlığın ayın piyasa etkisindeki payıdır; ay içinde alınan ve satılanlar da sayılır, temettü sayılmaz.' : '',
+    report.staleCodes.length ? `${report.staleCodes.join(', ')}: ay başı ya da ay sonu fiyatı bulunamadı, o ayın son Midas okumasındaki fiyat kullanıldı.` : '',
     'Stopaj tahminidir: hisse yoğun fonlarda %0, diğer fonlarda %17,5; portföy değerini etkilemez.',
   ].filter(Boolean), true));
   // Varlık çoksa açıklamalar birinci sayfaya alınır, ikinci sayfada pozisyonlara yer açılır.
@@ -223,6 +225,22 @@ function renderReport(report, { preview }) {
   return h('div', { class: 'rp-doc' }, page1, page2);
 }
 
+/**
+ * Rapor yalnızca Midas verisiyle hazırlanır; elle girilen eski işlemler kullanılmaz. Hesaptaki kopya okunur:
+ * telefonda Midas emirlerinin kendisi yoktur, rapor her cihazda aynı çıkmalıdır.
+ */
+const midasTrades = () => {
+  const { trades } = tradeRecords();
+  return (trades.length ? trades : transactions().filter((tx) => tx.source === 'midas')).filter((tx) => afterTrackingStart(tx.date));
+};
+
+/** Ayın raporu için varlıkların fiyat geçmişini yükler; ay verilmezse sayfanın ilk açtığı ay. */
+export function loadReportPrices(month = null) {
+  const snapshots = monthlySnapshots();
+  const shown = month || reportMonths(portfolioHistory(), snapshots)[0];
+  return shown ? loadHistories(reportPriceCodes({ month: shown, snapshots, transactions: midasTrades() })) : Promise.resolve();
+}
+
 export function renderRapor() {
   const root = h('div', { class: 'stack' });
   const history = portfolioHistory();
@@ -230,10 +248,9 @@ export function renderRapor() {
   const snapshots = snapshotsWithBonds(monthlySnapshots());
   const months = reportMonths(history, snapshots);
   const input = (month) => ({
-    // Rapor yalnızca Midas verisiyle hazırlanır; elle girilen eski işlemler kullanılmaz.
     month, history, flows: portfolioFlows().filter((f) => afterTrackingStart(f.date)),
     dividends: dividends().filter((d) => afterTrackingStart(d.date)), snapshots,
-    transactions: transactions().filter((tx) => tx.source === 'midas' && afterTrackingStart(tx.date)),
+    transactions: midasTrades(),
     fifoLots: fifoLotsCloud(),
   });
 
@@ -265,7 +282,17 @@ export function renderRapor() {
   if (months.length) {
     const select = h('select', { 'aria-label': 'Rapor ayı' },
       months.map((month) => h('option', { value: month }, monthLabel(month))));
-    select.addEventListener('change', () => show(select.value));
+    select.addEventListener('change', async () => {
+      const month = select.value;
+      // Fiyatlar yüklenene kadar ekrandaki rapor önceki ayındır: soluk görünür, PDF'i alınamaz.
+      holder.style.opacity = '.45';
+      printButton.disabled = true;
+      await loadReportPrices(month);
+      if (select.value !== month) return; // yüklenirken başka ay seçildi, onu öbür çağrı çizer
+      show(month);
+      holder.style.opacity = '';
+      printButton.disabled = false;
+    });
     root.append(toolbar(select, printButton), holder);
     show(months[0]);
   } else {

@@ -8,6 +8,7 @@ import { DB, indexForDate } from './data.js';
 import { realReturn } from './insights.js';
 import { fundStopajRate, FROZEN_FUND_CODES } from './asset-groups.js';
 import { fifoStopaj, lotsMatchUnits } from './tax.js';
+import { monthMovers, moverCodes } from './month-movers.js';
 
 export const FIRST_REPORT_MONTH = '2026-11';
 
@@ -31,6 +32,11 @@ const previousMonth = (month) => {
   date.setUTCMonth(date.getUTCMonth() - 1);
   return date.toISOString().slice(0, 7);
 };
+
+/** Raporu çizmeden önce fiyat geçmişi yüklenmesi gereken kodlar. */
+export const reportPriceCodes = ({ month, snapshots = {}, transactions = [] }) => moverCodes({
+  start: snapshots[previousMonth(month)], end: snapshots[month], trades: transactions,
+});
 
 /** Raporu hazırlanabilecek aylar: ilk rapor ayından itibaren kayıt olan aylar. */
 export function reportMonths(history, snapshots) {
@@ -128,9 +134,10 @@ function portfolioIndex(history, flows, dates) {
 
 /**
  * Ayın raporunu hesaplar.
- * input: { month, history, flows, dividends, snapshots, transactions }
+ * input: { month, history, flows, dividends, snapshots, transactions, fifoLots, priceAt }
+ * priceAt(code, date): varlığın o günkü TL birim fiyatı; verilmezse yüklenmiş fiyat geçmişi kullanılır.
  */
-export function buildMonthlyReport({ month, history = {}, flows = [], dividends = [], snapshots = {}, transactions = [], fifoLots = null }) {
+export function buildMonthlyReport({ month, history = {}, flows = [], dividends = [], snapshots = {}, transactions = [], fifoLots = null, priceAt }) {
   const monthDates = Object.keys(history).filter((date) => date.startsWith(month)).sort();
   const priorDates = Object.keys(history).filter((date) => date < `${month}-01`).sort();
   // Dönem, önceki ayın son kayıtlı gününden (ay başı değeri) bu ayın son gününe kadardır.
@@ -191,6 +198,11 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
   const start = snapshots[previousMonth(month)] || null;
   const startByCode = new Map((start?.rows || []).map((row) => [row.code, row]));
   const endTotal = end?.total || periods.month?.endValue || 0;
+  // Varlıkların aya katkısı, değer köprüsüyle aynı günler arasında (month-movers.js).
+  const movers = monthMovers({
+    start, end, trades: transactions, priceAt,
+    from: periods.month?.startDate || start?.date, to: periods.month?.endDate || end?.date,
+  });
   const positions = (end?.rows || []).map((row) => {
     const before = startByCode.get(row.code);
     // Tahvil: değeri iki ödeme arasında sabit, ilk kupon günü alış maliyetine iner; ayın katkısı
@@ -206,16 +218,13 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
         monthPct: contribution !== null && before.value > 0 ? contribution / before.value * 100 : null, contribution,
       };
     }
-    const monthPct = !row.frozen && before?.unitTRY > 0 && row.unitTRY > 0 ? (row.unitTRY / before.unitTRY - 1) * 100 : null;
-    // Katkı: ay başında tutulan adetin fiyat değişimi (ay içi alım/satımlar hariç, yaklaşık).
-    const heldUnits = before ? Math.min(before.units || 0, row.units || 0) : 0;
-    const contribution = row.frozen ? 0
-      : before?.unitTRY > 0 && row.unitTRY > 0 ? heldUnits * (row.unitTRY - before.unitTRY) : null;
+    const move = row.frozen ? null : movers.get(row.code);
     return {
       ...row,
       weight: endTotal > 0 ? row.value / endTotal * 100 : null,
       startWeight: start?.total > 0 && before ? before.value / start.total * 100 : null,
-      monthPct, contribution,
+      monthPct: move?.monthPct ?? null, returnPct: move?.returnPct ?? null,
+      contribution: row.frozen ? 0 : move?.contribution ?? null,
     };
   }).sort((a, b) => b.value - a.value);
   const cash = end?.cash || 0;
@@ -238,7 +247,12 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
     startWeight: start?.total > 0 && startGroups.has(label) ? startGroups.get(label) / start.total * 100 : null,
   }));
 
-  const ranked = positions.filter((row) => Number.isFinite(row.contribution) && !row.frozen);
+  // Ay içinde tamamen satılanlar pozisyonlarda yoktur ama ayın kazancında ve kaybında vardır.
+  const held = new Set(positions.map((row) => row.code));
+  const sold = [...movers].filter(([code, move]) => move.closed && !held.has(code))
+    .map(([code, move]) => ({ code, group: startByCode.get(code)?.group || '', label: startByCode.get(code)?.label || '', ...move }));
+  // Yarım liradan küçük katkı listede "0 ₺" görünürdü.
+  const ranked = [...positions, ...sold].filter((row) => Math.abs(row.contribution ?? 0) >= 0.5 && !row.frozen);
   const winners = [...ranked].sort((a, b) => b.contribution - a.contribution).filter((row) => row.contribution > 0).slice(0, 3);
   const losers = [...ranked].sort((a, b) => a.contribution - b.contribution).filter((row) => row.contribution < 0).slice(0, 3);
 
@@ -299,13 +313,17 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
   if (risk.largestWeight > 40) {
     insights.push(`Tek varlığın (${risk.largestCode}) portföydeki payı %${Math.round(risk.largestWeight)}; yoğunlaşma yüksek.`);
   }
-  if (winners[0]) insights.push(`Ayın en çok kazandıranı ${winners[0].code}, en çok kaybettireni ${losers[0]?.code || '—'}.`);
+  if (winners[0] && losers[0]) insights.push(`Ayın en çok kazandıranı ${winners[0].code}, en çok kaybettireni ${losers[0].code}.`);
+  else if (winners[0]) insights.push(`Ayın en çok kazandıranı ${winners[0].code}; kaybettiren varlık yok.`);
+  else if (losers[0]) insights.push(`Ayın en çok kaybettireni ${losers[0].code}; kazandıran varlık yok.`);
 
   return {
     month, label: monthLabel(month), complete,
     fromDate, toDate, firstDate,
     periods, comparisonRows, chart: { dates: chartDates, series: chartSeries },
-    positions, cash, endTotal, allocation, winners, losers,
+    positions, cash, endTotal, allocation, winners, losers, movers,
+    // Ay başı ya da ay sonu gününün fiyatı bulunamayanlar: son okumadaki fiyatla hesaplandı.
+    staleCodes: [...movers].filter(([, move]) => move.stale).map(([code]) => code),
     monthTransactions, monthFlows, monthDividends, fees,
     risk, stopaj, stopajTotal: stopaj.reduce((sum, row) => sum + row.amount, 0),
     insights,

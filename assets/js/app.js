@@ -24,7 +24,7 @@ import { renderRisk } from './views/risk.js';
 import { renderIslemler } from './views/islemler.js';
 import { renderFonlar, showFundDetail } from './views/fonlar.js';
 import { renderAyarlar } from './views/ayarlar.js';
-import { renderRapor } from './views/rapor.js';
+import { renderRapor, loadReportPrices } from './views/rapor.js';
 import { arrangeAtlas } from './views/atlas.js';
 
 const VIEWS = {
@@ -34,7 +34,7 @@ const VIEWS = {
   risk: { render: renderRisk, needsAnalysis: true },
   islemler: { render: renderIslemler, needsAnalysis: false },
   fonlar: { render: renderFonlar, needsAnalysis: true, needsFullFunds: true },
-  rapor: { render: renderRapor, needsAnalysis: false },
+  rapor: { render: renderRapor, needsAnalysis: false, prepare: () => loadReportPrices() },
   ayarlar: { render: renderAyarlar, needsAnalysis: false },
 };
 
@@ -645,6 +645,10 @@ async function render({ preserveScroll = false, runChecks = false, background = 
         .map((tx) => tx.code);
       const marketCodes = [...new Set([...positions, ...sameDayTradeCodes].filter(Boolean))];
       if (marketCodes.length) await loadHistories(marketCodes);
+      if (superseded()) return;
+    }
+    if (view.prepare) {
+      await view.prepare();
       if (superseded()) return;
     }
     // Fonlar sayfası tam fon listesini (getiri, risk, dağılım) ister; açılışta yalnızca hafif liste yüklenir.
