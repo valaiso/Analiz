@@ -68,14 +68,19 @@ test('Rapor her temada aynıdır: sayfada yalnızca kendi renkleri kullanılır,
   for (const [rule] of read('assets/css/atlas.css').matchAll(/\.at-page h2[^,]*/g)) assert.ok(rule.includes(':not(.rp-doc *)'), rule);
 });
 
-test('İşlemler: Nakit Eklenmesi, İşlem Geçmişi, Yeni İşlem bu sırayla; Atlas menüsünde de', () => {
+test('İşlemler: Nakit Eklenmesi, İşlem Geçmişi, Yeni İşlem bu sırayla en altta; Atlas da aynı sırayı gösterir', () => {
   const source = read('assets/js/views/islemler.js');
   const body = source.slice(source.indexOf('export function renderIslemler'));
   const cash = body.indexOf('root.append(cashSection(ctx))');
   const history = body.lastIndexOf("root.append(tonedSection('slate', '≡', 'İşlem Geçmişi'");
-  assert.ok(cash > 0 && history > cash);
+  const above = ['midasSection(ctx)', 'dividendSection(ctx)', "bondSection(ctx, 'tahvil')"].map((name) => body.indexOf(name));
+  assert.ok(above.every((place) => place > 0 && place < cash) && history > cash);
   assert.match(body.slice(history), /historyTable\), addSection\);/);
   assert.match(body, /Aşağıdaki formdan ilk alımını ekle\.'\)\), addSection\);/);
-  const titles = read('assets/js/views/atlas.js').match(/islemler: \{([^}]*)\}/)[1];
-  assert.deepEqual([...titles.matchAll(/'([^']+)'/g)].slice(0, 3).map((match) => match[1]), ['Nakit Eklenmesi', 'İşlem Geçmişi', 'Yeni İşlem']);
+  const atlas = read('assets/js/views/atlas.js');
+  const titles = [...atlas.match(/islemler: \{([^}]*)\}/)[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.deepEqual(titles, ['Midas Aktarımı', 'Temettü Geliri', 'Tahvil / Bono', 'Eurobond', 'Nakit Eklenmesi', 'İşlem Geçmişi', 'Yeni İşlem']);
+  // Atlas bu sayfada yalnızca başlığı, menüyü ve özet şeridini ekler; bölümlerin yerini değiştirmez.
+  const arrange = atlas.slice(atlas.indexOf('function islemler('), atlas.indexOf('function fonlar('));
+  assert.doesNotMatch(arrange, /(after|before|append|prepend)\([^)]*part\.(cash|history|add)\b/);
 });
