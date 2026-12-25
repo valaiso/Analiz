@@ -119,6 +119,17 @@ export function renderKiyaslama(ctx) {
   };
 
   let rangeKey = savedRange;
+  // Atlas düzeni ölçütlerin yanına seçili dönemin getirisini yazar (views/atlas.js); aşağıdaki tabloyla aynı hesap.
+  ctx.rates = {
+    onChange: null,
+    read: () => {
+      const range = RANGE_LIST.find((r) => r.key === rangeKey) || RANGE_LIST.at(-1);
+      return {
+        period: range.key === 'bas' ? null : range.label, firstRecord, portfolio: portfolioReturn(range),
+        sinceStart: portfolioReturn(RANGE_LIST.at(-1)), benchmarks: available.map((key) => benchReturn(key, range)),
+      };
+    },
+  };
   const chartBox = h('div', { class: 'chart' });
   const chartNote = h('p', { class: 'dim', style: 'margin:6px 0 0;font-size:.75rem' });
 
@@ -169,6 +180,7 @@ export function renderKiyaslama(ctx) {
       range.key !== 'bas' && dataStart && start < dataStart
         ? `Kıyas verisi ${fmtDate(dataStart)} tarihinden başlıyor.` : '',
     ].filter(Boolean).join(' ');
+    ctx.rates.onChange?.();
   };
 
   const toggles = h('div', { class: 'btn-row' },

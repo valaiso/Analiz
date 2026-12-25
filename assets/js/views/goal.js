@@ -108,8 +108,9 @@ const stat = (label, value, sub, key = false) => h('div', { class: `goal-stat${k
  * @param {string[]} [p.notes]   değerin altına yazılacak kısa notlar
  * @param {{ pct: number|null, now: number }} [p.tax]  bundan sonraki kazancın ağırlıklı vergi oranı (%) ve
  *   bugün satılsa kesilecek stopaj (₺); vergi sonrası hedef hesabında kullanılır
+ * @param {(value: number, target: number) => void} [p.onProgress] kart her çizildiğinde hedefe sayılan değer ve hedef
  */
-export function goalSection({ value, today, start, notes = [], tax = null }) {
+export function goalSection({ value, today, start, notes = [], tax = null, onProgress = null }) {
   const card = h('section', { class: 'card goal', 'aria-label': 'Finansal hedef' });
 
   const repaint = () => {
@@ -272,6 +273,7 @@ export function goalSection({ value, today, start, notes = [], tax = null }) {
     // Vergi sonrası: bugün satılsa eline geçecek değer (stopaj düşülmüş).
     const netValue = base.nets[0];
     const progress = targetNow > 0 ? netValue / targetNow : 0;
+    onProgress?.(netValue, targetNow);
     const remaining = Math.max(0, targetNow - netValue);
     const arrival = isNum(months) ? addMonths(today, months) : null;
     const withContribution = goal.contribution > 0;

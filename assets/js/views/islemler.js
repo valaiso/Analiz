@@ -10,6 +10,8 @@ import {
   transactions, addTransaction, updateTransaction, removeTransaction, trackingStart, afterTrackingStart,
 } from '../store.js';
 import { currentMidasPositions } from '../asset-groups.js';
+import { assetLogo } from '../logos.js';
+import { isAtlas } from '../theme.js';
 import { fundPicker, tonedSection, paginatedRows } from './common.js';
 import { dividendSection, bondSection, cashSection } from './islemler-kayitlar.js';
 import { midasSection } from './islemler-midas.js';
@@ -245,7 +247,9 @@ export function renderIslemler(ctx) {
       return h('tr', {},
         h('td', {}, fmtDate(t.date)),
         h('td', {},
-          h('span', { class: 'code-chip' }, t.code),
+          isAtlas() // Atlas'ta kodun solunda logo da var
+            ? h('span', { class: 'asset-cell' }, assetLogo(t.code, { kind: meta?.kind, currency: meta?.currency }), h('span', { class: 'code-chip' }, t.code))
+            : h('span', { class: 'code-chip' }, t.code),
           t.source === 'midas'
             ? h('span', { class: 'dim', style: 'margin-left:6px;font-size:.75rem' }, 'Midas')
             : null),

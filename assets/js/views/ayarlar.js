@@ -9,7 +9,7 @@ import {
   allTransactions, daysSinceBackup, cashflows, dividends, bonds,
 } from '../store.js';
 import { sectionCard, toneCard } from './common.js';
-import { THEMES, currentTheme, blueMode, applyTheme } from '../theme.js';
+import { THEMES, currentTheme, blueMode, applyTheme, isAtlas } from '../theme.js';
 import { lastDataChecks } from '../verify.js';
 import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, syncPushSubscription, registeredDeviceCount } from '../push.js';
 import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue, portfolioHistory, bondValueNative } from '../bonds.js';
@@ -172,12 +172,17 @@ function csvExportRow() {
     h('button', { class: 'btn', type: 'button', onclick: download }, '↓ CSV indir'));
 }
 
-/** Tema seçimi: dört önizlemeli seçenek. Gece/gündüz ayarı yalnızca Mavi seçiliyken görünür. */
-function themeCard() {
+/** Tema seçimi: önizlemeli seçenekler. Gece/gündüz ayarı yalnızca Mavi seçiliyken görünür. */
+function themeCard(ctx) {
   const systemDark = () => Boolean(globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches);
   const options = h('div', { class: 'theme-options', role: 'radiogroup', 'aria-label': 'Tema' }, THEMES.map((theme) => h('button', {
     class: 'theme-option', type: 'button', role: 'radio', dataset: { theme: theme.key },
-    onclick: () => { setSetting('palette', theme.key); show(); },
+    onclick: () => {
+      const before = isAtlas();
+      setSetting('palette', theme.key);
+      show();
+      if (isAtlas() !== before) ctx.refresh(); // Atlas'ın sayfa düzeni farklıdır
+    },
   },
   h('span', { class: 'theme-preview', dataset: { palette: theme.key }, 'aria-hidden': 'true' },
     h('i', { class: 'tp-hero' }), h('span', { class: 'tp-row' }, h('i'), h('i'), h('i')), h('i', { class: 'tp-card' })),
@@ -320,7 +325,7 @@ export function renderAyarlar(ctx) {
 
   /* ---------------------------------------------------------------------- görünüm */
 
-  root.append(themeCard());
+  root.append(themeCard(ctx));
 
   /* ------------------------------------------------------------------------ vergi */
 

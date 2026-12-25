@@ -27,6 +27,10 @@
     var saved = [], root = document.documentElement;
     try { saved = (localStorage.getItem('analiz-tema-v1') || '').split('|'); } catch (e) {}
     if (saved[0] === 'yesil' || saved[0] === 'mor') root.setAttribute('data-palette', saved[0]);
+    else if (saved[0] === 'atlas' || saved[0] === 'atlas-gece') {
+      root.setAttribute('data-palette', 'atlas');
+      root.setAttribute('data-theme', saved[0] === 'atlas' ? 'light' : 'dark');
+    }
     else if (saved[0] === 'mavi') {
       root.removeAttribute('data-palette');
       if (saved[1] === 'light' || saved[1] === 'dark') root.setAttribute('data-theme', saved[1]);
@@ -37,6 +41,7 @@
 <link rel="stylesheet" href="assets/css/style.css" onerror="window.__openFresh()">
 <link rel="stylesheet" href="assets/css/goal.css" onerror="window.__openFresh()">
 <link rel="stylesheet" href="assets/css/themes.css" onerror="window.__openFresh()">
+<link rel="stylesheet" href="assets/css/atlas.css" onerror="window.__openFresh()">
 </head>
 <body>
 
@@ -78,6 +83,7 @@
   <div class="main-column">
     <header class="topbar">
       <div class="topbar-inner">
+        <div class="topbar-brand" aria-hidden="true"><img src="/Analiz/iconV1.png" alt=""><span>Analiz</span></div>
         <div class="page-heading">
           <span class="page-eyebrow">PORTFÖY ANALİZİ</span>
           <h1 id="pageTitle">Panel</h1>
@@ -86,6 +92,7 @@
           <button id="refreshBtn" class="icon-btn" type="button" title="Verileri yenile" aria-label="Verileri yenile">↻</button>
           <button id="pushBtn" class="icon-btn push-btn" type="button" aria-label="Günlük bildirim"></button>
           <button id="themeBtn" class="icon-btn" type="button" title="Tema değiştir" aria-label="Tema değiştir">◐</button>
+          <button id="settingsBtn" class="icon-btn" type="button" title="Ayarlar" aria-label="Ayarlar">⚙</button>
         </div>
       </div>
     </header>

@@ -17,6 +17,7 @@ import {
   currentMidasPositions, currentMidasCryptoPositions, addSiteMarketMetrics, applyDailyMarketTransactions,
   groupAssetRows, assetType, midasStockAccountValue, assetLabel, FROZEN_FUND_CODES,
 } from '../asset-groups.js';
+import { summarizeClasses } from '../account-summary.js';
 import { groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
 import { goalSection } from './goal.js';
@@ -394,6 +395,15 @@ export function renderPanel(ctx) {
     siteDailyPct, dailyRows, dailyLastSessionNote, dailyCryptoScope, usdCashDaily, dailyIncompleteHint,
   });
   root.append(heroNode);
+  // Atlas düzeninin bandı ve dağılım listesi aynı rakamlardan kurulur (views/atlas.js).
+  if (hasMidasTotal && positionsVerified && positionSnapshotConsistent) {
+    ctx.summary = {
+      ...summarizeClasses({
+        rows: displayPositions, bondRows: bondPositionRows(todayInIstanbul()), cash: stockPositionsCaptured ? stockAccount.cash : 0,
+      }),
+      shownTotal: portfolioTotal, day: dailyAmount, dayPct: siteDailyPct, gain: totalGain.total, gainPct: totalGain.totalPct,
+    };
+  }
 
   // Veri kontrolü: rakamlar kendi içinde ve kaynaklarla tutarlı mı? Sonuç Ayarlar'da gösterilir
   // (↻ Yenile ile tekrar çalışır).
@@ -567,6 +577,10 @@ export function renderPanel(ctx) {
       midasTotalPartial ? 'kısmi toplam' : '',
     ],
     tax: { pct: goalTaxPct, now: stopajEstimate },
+    onProgress: (value, target) => {
+      ctx.goal = Object.assign(ctx.goal || {}, { value, target });
+      ctx.goal.onChange?.();
+    },
   }));
 
   return root;

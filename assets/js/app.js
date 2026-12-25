@@ -15,7 +15,7 @@ import { lastDataChecks } from './verify.js';
 import { syncPushSubscription, initPushButton } from './push.js';
 import { needsIntradayQuote } from './asset-groups.js';
 import { supabase } from './supabase-client.js';
-import { applyTheme, blueMode } from './theme.js';
+import { applyTheme, blueMode, isAtlas } from './theme.js';
 import { renderPanel } from './views/panel.js';
 import { renderDagilim } from './views/dagilim.js';
 import { renderKiyaslama } from './views/kiyaslama.js';
@@ -24,6 +24,7 @@ import { renderIslemler } from './views/islemler.js';
 import { renderFonlar, showFundDetail } from './views/fonlar.js';
 import { renderAyarlar } from './views/ayarlar.js';
 import { renderRapor } from './views/rapor.js';
+import { arrangeAtlas } from './views/atlas.js';
 
 const VIEWS = {
   panel: { render: renderPanel, needsAnalysis: true },
@@ -568,6 +569,7 @@ function setActiveTab(view) {
   for (const tab of document.querySelectorAll('.tab')) {
     tab.setAttribute('aria-selected', String(tab.dataset.view === view));
   }
+  $('#settingsBtn')?.setAttribute('aria-current', view === 'ayarlar' ? 'page' : 'false');
   const title = document.querySelector('#pageTitle');
   if (title) title.textContent = ({
     panel: 'Panel', dagilim: 'Dağılım', kiyaslama: 'Kıyaslama', risk: 'Risk',
@@ -639,7 +641,8 @@ async function render({ preserveScroll = false, runChecks = false, background = 
     // Veri kontrolü panel hesaplarıyla yapılır; Ayarlar açıkken ya da ↻ başka sekmede
     // basıldığında panel görünmeden arka planda hesaplanır.
     const checksInBackground = currentView !== 'panel' && (currentView === 'ayarlar' || runChecks);
-    if (currentView === 'panel' || currentView === 'dagilim' || checksInBackground) {
+    const summaryOnRisk = currentView === 'risk' && isAtlas(); // Atlas'ta Risk sayfasında dağılım halkası da var
+    if (currentView === 'panel' || currentView === 'dagilim' || summaryOnRisk || checksInBackground) {
       const snapshot = getMidasAccountSnapshot();
       const today = todayInIstanbul();
       const positions = [
@@ -673,7 +676,13 @@ async function render({ preserveScroll = false, runChecks = false, background = 
     if (checksInBackground && ctx.analysis) {
       try { renderPanel({ ...ctx }); } catch (error) { console.warn('Veri kontrolü çalıştırılamadı', error); }
     }
-    const node = view.render(ctx);
+    let node = view.render(ctx);
+    try {
+      arrangeAtlas(currentView, node, ctx);
+    } catch (error) {
+      console.warn('Atlas düzeni kurulamadı, sayfa alışılmış düzenle gösteriliyor', error);
+      node = view.render(ctx);
+    }
     const warning = stalenessNotice();
     app.replaceChildren(...(warning ? [warning, node] : [node]));
     prefillCode = null;
@@ -702,6 +711,7 @@ async function boot() {
   if (footer) footer.hidden = true;
 
   $('#themeBtn').addEventListener('click', cycleBlueMode);
+  $('#settingsBtn').addEventListener('click', () => navigate('ayarlar'));
   initPushButton($('#pushBtn'), toast);
   $('#refreshBtn').addEventListener('click', refresh);
   for (const tab of document.querySelectorAll('.tab')) {

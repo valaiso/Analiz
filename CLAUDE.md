@@ -10,7 +10,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 |---|---|
 | `index.html` | Kabuk, sekmeler, ilk tema, eski sürümde kalan sayfayı yenileyen `__openFresh` |
 | `assets/js/` | Hesap, durum ve eşitleme (haritası aşağıda); `views/` ekranlar |
-| `assets/css/` | `style.css`, `goal.css`, `themes.css` |
+| `assets/css/`, `assets/fonts/` | `style.css`, `goal.css`, `themes.css`, `atlas.css` (yalnızca Atlas teması); Inter yazı tipi (OFL) |
 | `scripts/update.py` | TEFAS ve kıyas verisi → `data/tefas.sqlite` → `dist/` |
 | `scripts/` | `tefas` (API), `benchmarks`, `fund_lists` (hafif liste), `buckets`, `categorize`, `check_fresh` (derleme gerekli mi), `check_imports`, `held_symbols` (hesaptaki kodlar), `market_holidays`, `daily_push` (18:00 bildirimi), `tq_report_push` (TEFAS Quant bildirimi) |
 | `.github/workflows/` | `update-data.yml` (veri + yayın), `daily-push.yml` (günlük bildirim), `tq-report-push.yml` (TEFAS Quant aylık rapor bildirimi) |
@@ -35,6 +35,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
 | Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
 | Grafik, tema, tatil | `charts.js` (kendi SVG kodu), `theme.js`, `holidays.js` |
+| Atlas teması | `views/atlas.js` (`arrangeAtlas`: çizilmiş sayfayı yeniden dizer, bölümleri `TITLES`'taki başlıklardan bulur), `views/atlas-icons.js`, `account-summary.js` (sınıf toplamları), `css/atlas.css` |
 
 En büyük dosyalar `style.css` (~55 KB), `asset-groups.js`, `bonds.js`, `panel.js`, `app.js`, `fonlar.js`, `update.py` (30–46 KB): baştan sona okuma,
 fonksiyon adıyla ara. Hiçbir dosya 1000 satırı geçmesin; geçecekse böl.
@@ -89,6 +90,9 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 - Genel maliyet ağırlıklı ortalamadır, stopaj hesabı FIFO'dur; ikisini karıştırma.
 - Actions çıktısı herkese açıktır: tutar, varlık kodu ya da kullanıcı bilgisi yazdırma. Servis anahtarını yalnızca gereken adıma ver.
 - `vapid-private-key.pem` gizlidir ve gitignore'dadır: açma, commit etme.
+- **Atlas ayrı bir sayfa kodu değildir.** Görünümler her temada aynı çizilir, Atlas yalnızca yerlerini değiştirir. Bir bölümün başlığı değişirse
+  `views/atlas.js` → `TITLES` da değişmeli (`tests/atlas.test.js` uyarır). `atlas.css` kuralları `html[data-palette="atlas"]` ya da `.at-` ile başlar;
+  telefon menüsü `position: fixed` yapılmaz (iPhone ana ekran uygulamasında ekranın ortasında kalıyordu). Rapor PDF'i bütün temalarda aynıdır.
 - Form doluyken arka plan çizimi ertelenir (`form-guard.js`); bunu atlayan yeni bir yenileme yazma.
 - **Elle güncellenen sabitler:** `BOND_TAX_DECISION_UNTIL` (2026-12-31), `TAX_LIMITS` (her yıl), `holidays.js` (dini bayramlar),
   günlük değişimi olmayan fonlar (`NO_DAILY_CHANGE`, `daily_push.py` ve `market-metrics.js`).
