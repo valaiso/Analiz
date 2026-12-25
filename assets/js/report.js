@@ -90,6 +90,23 @@ function periodReturn(history, flows, dividends, fromDate, toDate) {
   };
 }
 
+/** Portföy bileşimi: Midas'taki yatırımlar, bankadaki TL tahvil ve eurobond, Türk lirası ve dolar nakit. */
+function composition(snap) {
+  if (!snap) return null;
+  const sum = (rows) => rows.reduce((total, row) => total + (Number(row.value) || 0), 0);
+  const rows = snap.rows || [];
+  const invested = rows.filter((row) => row.group !== 'Tahvil');
+  const bonds = rows.filter((row) => row.group === 'Tahvil');
+  const isLira = (row) => (row.currency || 'TRY') === 'TRY';
+  const cash = Math.max(0, Number(snap.cash) || 0);
+  const cashUSD = Math.min(Math.max(0, Number(snap.cashUSD) || 0), cash);
+  const parts = {
+    invest: sum(invested), bondTL: sum(bonds.filter(isLira)), bondFx: sum(bonds.filter((row) => !isLira(row))),
+    cashTL: cash - cashUSD, cashUSD,
+  };
+  return { ...parts, total: Object.values(parts).reduce((total, value) => total + value, 0), investCount: invested.length };
+}
+
 /** Kayıtlı günlerden para giriş/çıkışından arındırılmış endeks (başlangıç 100) ve en büyük düşüş. */
 function portfolioIndex(history, flows, dates) {
   let level = 100;
@@ -270,7 +287,8 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
       if (!Number.isFinite(row.month) || row.key === 'TUFE') continue;
       if (['BIST100', 'SP500TL', 'PARAPIYASASI', 'MEVDUAT'].includes(row.key)) {
         const diff = m.twr - row.month;
-        insights.push(`${row.label} ${fmt(row.month)}; portföy ${pts(diff)} ${diff >= 0 ? 'önde' : 'geride'}.`);
+        const place = Math.abs(diff) < 0.05 ? 'aynı düzeyde' : `${pts(diff)} ${diff > 0 ? 'önde' : 'geride'}`;
+        insights.push(`${row.label} ${fmt(row.month)}; portföy ${place}.`);
       }
     }
     if (Number.isFinite(inflation.month)) {
@@ -292,6 +310,7 @@ export function buildMonthlyReport({ month, history = {}, flows = [], dividends 
     risk, stopaj, stopajTotal: stopaj.reduce((sum, row) => sum + row.amount, 0),
     insights,
     frozenCodes: [...new Set([...positions.filter((row) => row.frozen).map((row) => row.code), ...(end?.frozenCodes || [])])],
+    mix: { end: composition(end), start: composition(start) }, snapshotDate: end?.date || null,
     hasSnapshot: Boolean(end), hasStartSnapshot: Boolean(start),
   };
 }

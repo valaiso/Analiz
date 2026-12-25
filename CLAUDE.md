@@ -10,7 +10,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 |---|---|
 | `index.html` | Kabuk, sekmeler, ilk tema, eski sürümde kalan sayfayı yenileyen `__openFresh` |
 | `assets/js/` | Hesap, durum ve eşitleme (haritası aşağıda); `views/` ekranlar |
-| `assets/css/`, `assets/fonts/` | `style.css`, `goal.css`, `themes.css`, `atlas.css` (yalnızca Atlas temaları); Inter yazı tipi (OFL) |
+| `assets/css/`, `assets/fonts/` | `style.css`, `goal.css`, `rapor.css` (aylık rapor), `themes.css`, `atlas.css` (yalnızca Atlas temaları); Inter ve Noto Sans yazı tipleri (OFL) |
 | `scripts/update.py` | TEFAS ve kıyas verisi → `data/tefas.sqlite` → `dist/` |
 | `scripts/` | `tefas` (API), `benchmarks`, `fund_lists` (hafif liste), `buckets`, `categorize`, `check_fresh` (derleme gerekli mi), `check_imports`, `held_symbols` (hesaptaki kodlar), `market_holidays`, `daily_push` (18:00 bildirimi), `tq_report_push` (TEFAS Quant bildirimi) |
 | `.github/workflows/` | `update-data.yml` (veri + yayın), `daily-push.yml` (günlük bildirim), `tq-report-push.yml` (TEFAS Quant aylık rapor bildirimi) |
@@ -28,7 +28,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Getiri hesabı | `portfolio.js` (`analyze`, XIRR, TWR), `market-metrics.js` (günlük/toplam K/Z), `asset-groups.js` (gruplar, para giriş/çıkışı, stopaj oranı) |
 | Tahvil, eurobond | `bonds.js` |
 | Vergi | `tax.js` (FIFO stopaj), `tax-report.js` (beyan sınırları) |
-| Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 görünüm) |
+| Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 sayfalar), `views/bulten.js` (antet, tablo, grafik parçaları), `css/rapor.css` |
 | Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme, `judgeRead`: bozuk okumayı reddetme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
 | Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları, `summarizeRead`: okumanın eksikleri); sonuç Ayarlar'da |
 | Yedek | `store.js` (`exportJSON`, `importJSON`; birleştirmede eksikleri `midas-merge.js` → `absentTrades` bulur), `cloud-backup.js` (sunucunun gece yedeğini okur) |
@@ -96,6 +96,8 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 - **Atlas ayrı bir sayfa kodu değildir.** Görünümler her temada aynı çizilir, Atlas yalnızca yerlerini değiştirir. Bir bölümün başlığı değişirse
   `views/atlas.js` → `TITLES` da değişmeli (`tests/atlas.test.js` uyarır). `atlas.css` kuralları `html[data-palette="atlas"]` ya da `.at-` ile başlar;
   telefon menüsü `position: fixed` yapılmaz (iPhone ana ekran uygulamasında ekranın ortasında kalıyordu). Rapor PDF'i bütün temalarda aynıdır.
+- **Rapor tasarımı TEFAS Quant'ın Kişisel Portföy Raporu ile aynıdır** (lacivert-altın, Noto Sans). Renkleri sabittir, site teması içine girmez.
+  Her sayfa tam bir A4'tür ve baskıda taşanı gizler: içerik değişince altbilgiye kalan boşluğu `pageGap` ile ölç, varlığı çok bir hesapla da dene.
 - Form doluyken arka plan çizimi ertelenir (`form-guard.js`); bunu atlayan yeni bir yenileme yazma.
 - Fiyat yenilenince sayfa baştan çizilir. Yeni bir seçim (kutu, sıralama, sayfa numarası, açılır bölüm) görünümün içinde `let` ile tutulursa
   her dakika silinir; `screen-memory.js` ile saklanır, kullanıcı sayfa değiştirince unutulur.
@@ -111,6 +113,7 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 |---|---|
 | Panel toplamı (`market-metrics.js`) | `scripts/daily_push.py` |
 | `report.js` | TEFAS Quant `assets/js/portfolio-report.js` |
+| `views/bulten.js` ve `css/rapor.css` (rapor tasarımı) | TEFAS Quant `assets/js/views/bulten.js` ve `style.css` → `.rp-bulten` |
 | `bonds.js` değer hesabı | TEFAS Quant `assets/js/portfolio-bonds.js` |
 | `bonds.js` kupon tarihleri | Temettü `app.js` ve `scripts/temettu_push.py` |
 | `functions/live-quotes` | `midas-reader` dalındaki eklenti |

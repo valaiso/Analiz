@@ -19,7 +19,7 @@ export const TITLES = {
   panel: { chart: 'Portföy Değeri', Fon: 'Fonlar', Hisse: 'Hisseler', ETF: 'ETF’ler', Kripto: 'Kripto', Tahvil: 'Tahvil / Eurobond', Diğer: 'Diğer Varlıklar', Nakit: 'Para Giriş' },
   dagilim: { classes: 'Varlık Sınıfları', map: 'Alan Haritası' },
   risk: { drawdown: 'Zirveden Düşüş', spread: 'Çeşitlendirme' },
-  islemler: { history: 'İşlem Geçmişi', midas: 'Midas Aktarımı', dividend: 'Temettü Geliri', cash: 'Nakit Eklenmesi', bond: 'Tahvil / Bono', euro: 'Eurobond', add: 'Yeni İşlem' },
+  islemler: { cash: 'Nakit Eklenmesi', history: 'İşlem Geçmişi', add: 'Yeni İşlem', midas: 'Midas Aktarımı', dividend: 'Temettü Geliri', bond: 'Tahvil / Bono', euro: 'Eurobond' },
   fonlar: { list: 'Tüm Fonlar', map: 'Risk-Getiri Haritası', compare: 'Fon Getiri Karşılaştırması' },
   ayarlar: { account: 'Hesap ve eşitleme', theme: 'Tema', checks: 'Veri Kontrolü', push: 'Günlük Bildirim', tax: 'Vergi', backup: 'Yedekleme', data: 'Veri Durumu', danger: 'Tehlikeli Bölge' },
 };
@@ -314,6 +314,9 @@ function islemler(node) {
   const { AL: buys, SAT: sells } = tradeTotals();
   const scan = lastScan();
   top.after(jump(Object.keys(TITLES.islemler).map((key) => [TITLES.islemler[key], part[key]])));
+  // Sıra: nakit, işlem geçmişi (işlem yoksa boş kart), yeni işlem; aktarım, temettü ve tahviller altta.
+  const list = part.history || node.querySelector('.card.empty');
+  top.nextElementSibling.after(...[part.cash, list, part.add].filter(Boolean));
   if (!part.history) return;
   part.history.classList.add('at-ledger');
   top.nextElementSibling.after(band([
@@ -321,7 +324,7 @@ function islemler(node) {
     ['Satış tutarı', lira(sells.sum), `${sells.count} işlem`, true],
     ['Net alım', lira(buys.sum - sells.sum), 'takip başlangıcından beri', true],
     ['Son Midas taraması', scan?.time || '—', scan?.day || 'henüz yok'],
-  ]), part.history);
+  ]));
 }
 
 function fonlar(node) {

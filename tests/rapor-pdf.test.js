@@ -13,3 +13,11 @@ test('Fiyat gecikmesi ve tatil uyarısı PDF’e basılmaz', () => {
   for (const name of classes) assert.ok(name.split(' ').includes('no-print'), name);
   assert.match(read('assets/css/style.css'), /@media print \{[\s\S]*?\.no-print[^{]*\{ display: none !important; \}/);
 });
+
+test('Sayfaların ekrandaki aralığı baskıya geçmez: aralık kalırsa sona boş bir sayfa eklenir', () => {
+  const css = read('assets/css/rapor.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const outside = css.replace(/@media screen[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+  for (const [, rule] of outside.matchAll(/(?:^|\})\s*\.rp-doc\s*\{([^}]*)\}/g)) assert.doesNotMatch(rule, /display|gap/);
+  assert.match(css, /@media screen \{\s*\.rp-doc \{ display: grid;/);
+  assert.match(read('assets/css/style.css'), /@media print \{[\s\S]*\.rp-doc \{ display: block; \}/);
+});

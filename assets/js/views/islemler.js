@@ -218,23 +218,21 @@ export function renderIslemler(ctx) {
   root.append(midasSection(ctx));
 
   root.append(dividendSection(ctx));
-  root.append(cashSection(ctx));
   // Dekontlar yalnızca bilgisayardan yüklenir; telefonda bu alanlar gizli (değer yine toplama katılır).
   root.append(h('div', { class: 'grid grid-2 pc-only' }, bondSection(ctx, 'tahvil'), bondSection(ctx, 'eurobond')));
 
-  /* --------------------------------------------------------------- ekleme formu */
+  /* ---------------------------------- nakit, işlem listesi, ekleme formu (bu sırayla) */
 
-  root.append(tonedSection('indigo', '+', 'Yeni İşlem', 'Varlık kodu ve tarihi seçince fiyat otomatik gelir',
-    transactionForm({ prefillCode: ctx.prefill, onDone: () => { historyPage.page = 0; ctx.refresh(); } })));
-
-  /* ---------------------------------------------------------------- işlem listesi */
+  root.append(cashSection(ctx));
+  const addSection = tonedSection('indigo', '+', 'Yeni İşlem', 'Varlık kodu ve tarihi seçince fiyat otomatik gelir',
+    transactionForm({ prefillCode: ctx.prefill, onDone: () => { historyPage.page = 0; ctx.refresh(); } }));
 
   if (!list.length) {
     root.append(h('div', { class: 'card empty' },
       h('h3', {}, 'Henüz işlem yok'),
       h('p', {}, hiddenBeforeStart
         ? `Takip ${fmtDate(trackingStart())} tarihinde başladı; bu tarihten sonraki işlemler burada görünecek. Önceki ${hiddenBeforeStart} işlem yalnızca eldeki varlıkların maliyeti için saklanıyor, hiçbir hesapta sayılmıyor.`
-        : 'Yukarıdaki formdan ilk alımını ekle.')));
+        : 'Aşağıdaki formdan ilk alımını ekle.')), addSection);
     return root;
   }
 
@@ -296,7 +294,7 @@ export function renderIslemler(ctx) {
   }, 'işlem', historyPage);
 
   root.append(tonedSection('slate', '≡', 'İşlem Geçmişi',
-    `${list.length} kayıt · sayfa başına 10 · en yeniden eskiye${hiddenBeforeStart ? ` · ${fmtDate(trackingStart())} öncesi ${hiddenBeforeStart} işlem gizli (yalnızca maliyet için saklanıyor)` : ''}`, historyTable));
+    `${list.length} kayıt · sayfa başına 10 · en yeniden eskiye${hiddenBeforeStart ? ` · ${fmtDate(trackingStart())} öncesi ${hiddenBeforeStart} işlem gizli (yalnızca maliyet için saklanıyor)` : ''}`, historyTable), addSection);
 
   return root;
 }

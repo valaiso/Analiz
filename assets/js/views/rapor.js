@@ -1,208 +1,226 @@
-/* Rapor: aylık portföy raporu - TEFAS Quant rapor düzeni (2 sayfa A4, PDF olarak kaydedilebilir).
-   Sayfa 1: getiri, kıyaslama ve değer köprüsü. Sayfa 2: dağılım, pozisyonlar, risk ve notlar. */
+/* Rapor: aylık portföy raporu (2 sayfa A4, PDF olarak kaydedilebilir). Tasarım TEFAS Quant raporuyla aynıdır:
+   ortak parçalar bulten.js'te, stil css/rapor.css'te. Sayfa 1: özet, bileşim, değer köprüsü, kıyaslar ve seyir.
+   Sayfa 2: dağılım, katkılar, pozisyonlar ve açıklamalar. */
 
-import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, isNum, fmtDate, colorAt } from '../util.js';
-import { lineChart } from '../charts.js';
-import { valueHistory, cashflows, dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud, allTransactions, bonds } from '../store.js';
+import { h, tl, tlSigned, units as fmtUnits, isNum, fmtDate } from '../util.js';
+import { DB } from '../data.js';
+import { dividends, monthlySnapshots, transactions, afterTrackingStart, trackingStart, fifoLotsCloud, allTransactions, bonds } from '../store.js';
 import { declarationYear, foreignSales, dividendSummary, couponSummary, limitsFor, US_DIVIDEND_TAX } from '../tax-report.js';
 import { buildMonthlyReport, reportMonths, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
 import { tonedSection } from './common.js';
 import { rememberOpen } from '../screen-memory.js';
 import { portfolioHistory, portfolioFlows, snapshotsWithBonds } from '../bonds.js';
+import {
+  tone, pct, pctS, lira, page, band, head, pageTitle, kpis, kpi, section, numbering, cols, footer, td, tr, span, table,
+  barScale, barCell, note, empty, warn, list, stack, mark, MIX_TONES, shades, lineChart, fitPages, autoFit, loadReportFont,
+} from './bulten.js';
 
-const LINE_COLORS = {
-  PORTFOY: '#1f5fbf', BIST100: 'var(--c2)', SP500TL: 'var(--c3)', GRAMALTIN: 'var(--c7)',
-  USDTRY: 'var(--c4)', PARAPIYASASI: 'var(--c5)',
-};
 const PAGE_COUNT = 2;
+const SOURCE = 'Kaynak: Midas (adet, fiyat), banka dekontları (tahvil), TEFAS (fon fiyatları), Yahoo Finance ve TCMB (kıyaslar). Getiriler zaman ağırlıklıdır; para yatırma ve çekme getiri sayılmaz. Yatırım tavsiyesi değildir.';
 
 const currentMonth = () => new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit',
 }).format(new Date()).slice(0, 7);
 
-const tone = (value) => (value > 0 ? 'up' : value < 0 ? 'down' : '');
-const pctText = (value, digits = 2) => (isNum(value) ? pctSigned(value, digits) : '—');
-const pctCell = (value) => h('td', { class: `r ${tone(value)}` }, pctText(value));
-const empty = (text) => h('div', { class: 'rp-empty' }, text);
+const share = (value, total) => (total > 0 ? pct(value / total * 100) : '—');
+const muted = (text) => h('span', { class: 'na' }, text);
+const colored = (value, text, digits = 2) => td(h('span', { class: tone(value, digits) || null }, text), isNum(value) ? 'r' : 'r na');
+const plain = (value, text, cls = '') => td(isNum(value) ? text : '—', `r${isNum(value) ? '' : ' na'} ${cls}`.trim());
 
-function block(title, dot, ...children) {
-  return h('section', { class: 'rp-block' },
-    h('h3', {}, h('span', { class: `rp-dot ${dot || ''}` }), title), ...children);
+/* --------------------------------------------------------------- bölümler */
+
+const MIX = [['invest', 'Midas yatırımları'], ['bondTL', 'TL tahvil'], ['bondFx', 'Eurobond'], ['cashTL', 'Nakit · Türk lirası'], ['cashUSD', 'Nakit · Dolar']];
+
+/** Portföy bileşimi: para nerede (Midas, banka) ve hangi birimde (TL, dolar). */
+function mixBlock({ mix: { end, start } }) {
+  if (!(end?.total > 0)) return [empty('Ay sonu pozisyon kaydı yok. Ay içinde siteyi bir kez açmak kaydı oluşturur.')];
+  const items = MIX.map(([key, label], i) => ({ key, label, color: MIX_TONES[i] })).filter(({ key }) => end[key] > 0.5 || start?.[key] > 0.5);
+  const detail = { invest: `${end.investCount} varlık`, bondTL: 'banka', bondFx: 'banka' };
+  return [
+    stack(items.map(({ key, label, color }) => ({ value: end[key], color, label }))),
+    table({ label: 'Portföy bileşimi', cls: 'kp-mix', fit: true, head: [['Kalem'], ['Değer', 'r kp-val'], ['Pay', 'r kp-sh'], ['Önceki ay', 'r kp-prev']],
+      rows: [
+        ...items.map(({ key, label, color }) => tr([
+          td([mark(color), label, detail[key] ? muted(` · ${detail[key]}`) : null]), td(lira(end[key]), 'r'), td(share(end[key], end.total), 'r'),
+          td(start ? share(start[key], start.total) : '—', 'r na')])),
+        tr([td('Toplam'), td(lira(end.total), 'r'), td('%100', 'r'), td('')], 'total'),
+      ] }),
+  ];
 }
 
-function kpi(label, value, sub, valueTone) {
-  return h('div', { class: valueTone || '' },
-    h('span', {}, label), h('b', {}, value), sub ? h('em', {}, sub) : null);
+/** Değer köprüsü: ay başı değerinden ay sonu değerine. */
+function bridgeBlock(m) {
+  const moves = [['Yatırılan para', m.deposits], ['Çekilen para', -m.withdrawals], ['Temettü', m.dividends], ['Piyasa etkisi', m.market]];
+  const scale = barScale(moves.map(([, value]) => value));
+  return table({ label: 'Değer köprüsü', cls: 'kp-bridge', fit: true, head: [['Kalem', 'kp-item'], [''], ['Tutar', 'r kp-amt']],
+    rows: [
+      tr([td('Ay başı değeri'), td(''), td(lira(m.startValue), 'r')], 'lead'),
+      ...moves.map(([label, value]) => tr([td(label), barCell(value, scale), colored(value, lira(value, true), 0)])),
+      tr([td('Ay sonu değeri'), td(''), td(lira(m.endValue), 'r')], 'total'),
+    ] });
 }
 
-/** Ortadan iki yöne çubuk listesi (Quant "kategorilere göre net akış" düzeni). */
-function divergingRows(rows, format) {
-  const max = Math.max(1e-9, ...rows.filter((row) => !row.total).map((row) => Math.abs(row.value || 0)));
-  return h('div', { class: 'rp-cats' }, rows.map((row) => h('div', { class: `rp-cat${row.main ? ' main' : ''}${row.total ? ' total' : ''}` },
-    h('span', { class: 'rp-cat-name' }, row.label),
-    row.total ? h('span', {}) : h('span', { class: 'rp-cat-track' }, h('span', { class: 'rp-cat-mid' }),
-      isNum(row.value) && Math.abs(row.value) > 1e-9
-        ? h('i', { class: row.value >= 0 ? 'up' : 'down', style: `width:${(Math.abs(row.value) / max * 50).toFixed(1)}%` })
-        : null),
-    h('span', { class: `rp-cat-val ${row.total ? '' : tone(row.value)}` }, isNum(row.value) ? format(row.value, row) : '—'))));
+/** Portföy ve kıyaslar: bu ay (çubuklu), reel, yılbaşından ve başlangıçtan. */
+function returnsTable(rows) {
+  const scale = barScale(rows.map((row) => row.month));
+  const line = (row, cls) => tr([td(row.label), colored(row.month, pctS(row.month)), barCell(row.month, scale),
+    ...[row.realMonth, row.ytd, row.inception, row.realInception].map((value) => plain(value, pctS(value)))], cls);
+  return table({ label: 'Getiri ve kıyaslar', cls: 'kp-ret',
+    head: [['Portföy / kıyas'], ['Bu ay', 'r kp-m'], ['', 'kp-bar'], ['Bu ay reel', 'r kp-r'], ['Yılbaşından', 'r kp-r'], ['Başlangıçtan', 'r kp-i'], ['Başl. reel', 'r kp-r']],
+    rows: [line(rows[0], 'lead'), tr([span('Kıyaslar', 7)], 'grp'), ...rows.slice(1).map((row) => line(row))] });
 }
 
-function bar(value, max, barTone) {
-  const width = max ? Math.min(100, Math.abs(value) / max * 100) : 0;
-  return h('span', { class: `rp-bar ${barTone}` }, h('i', { style: `width:${width.toFixed(1)}%` }));
+const CHART_LINES = {
+  PORTFOY: ['Portföyüm', 'lead'], BIST100: ['BIST 100', 'stock'], SP500TL: ['S&P 500', 'world'], GRAMALTIN: ['Gram altın', 'gold'],
+  USDTRY: ['Dolar/TL', 'dollar'], PARAPIYASASI: ['PPF', 'cash'],
+};
+
+/** Varlık dağılımı: yığılmış çubuk ve yan yana iki yarım tablo. */
+function allocationBlock(report) {
+  const { allocation, hasStartSnapshot } = report;
+  if (!allocation.length) return [empty('Ay sonu pozisyon kaydı yok. Ay içinde siteyi bir kez açmak kaydı oluşturur.')];
+  const total = allocation.reduce((sum, row) => sum + row.value, 0);
+  const tones = shades(allocation.length);
+  const rows = allocation.map((row, i) => tr([td([mark(tones[i]), row.label], '', row.label), td(share(row.value, total), 'r'),
+    hasStartSnapshot ? td(isNum(row.startWeight) ? pct(row.startWeight) : 'yeni', 'r na') : null]));
+  const half = Math.ceil(rows.length / 2);
+  const part = (items) => (items.length ? table({ label: 'Varlık dağılımı', fit: true, rows: items,
+    head: [['Varlık grubu'], ['Pay', 'r kp-sh'], ...(hasStartSnapshot ? [['Önceki ay', 'r kp-prev']] : [])] }) : null);
+  return [stack(allocation.map((row, i) => ({ value: row.value, color: tones[i], label: row.label }))),
+    h('div', { class: 'bl-split' }, part(rows.slice(0, half)), part(rows.slice(half)))];
 }
 
-function moversTable(rows, barTone, note) {
-  if (!rows.length) return empty(note);
-  const max = Math.max(1, ...rows.map((row) => Math.abs(row.contribution || 0)));
-  return h('table', { class: 'rp-table' },
-    h('thead', {}, h('tr', {}, h('th', { class: 'rk' }, '#'), h('th', {}, 'Varlık'),
-      h('th', { class: 'r' }, 'Katkı'), h('th', { class: 'r' }, 'Ay içi'), h('th', { class: 'bar-col' }, ''))),
-    h('tbody', {}, rows.map((row, index) => h('tr', {},
-      h('td', { class: 'rk' }, String(index + 1)),
-      h('td', {}, h('b', { class: 'mono' }, row.code)),
-      h('td', { class: `r ${barTone}` }, tlSigned(row.contribution)),
-      h('td', { class: `r ${tone(row.monthPct)}` }, pctText(row.monthPct, 1)),
-      h('td', { class: 'bar-col' }, bar(row.contribution, max, barTone))))));
+const isFund = (row) => row.group === 'Fon';
+/** Fon adından parantezli ekler ve sondaki "FONU" atılır; öbür varlıklarda sitedeki ad. */
+const assetName = (row) => {
+  const name = DB.byCode.get(row.code)?.name || row.label || '';
+  return isFund(row) ? name.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim().replace(/\s+FONU$/u, '') : name;
+};
+
+function moversTable(rows, label, reason) {
+  if (!rows.length) return empty(reason);
+  return table({ label, cls: 'kp-movers', fit: true, head: [['#', 'r w-rk'], ['Varlık'], ['Katkı', 'r kp-val'], ['Ay içi', 'r kp-prev']],
+    rows: rows.map((row, i) => tr([td(String(i + 1), 'rk'),
+      td([h('b', {}, row.code), muted(` ${isFund(row) ? String(row.label || '').split(' · ')[0] : assetName(row)}`)], '', assetName(row)),
+      td(lira(row.contribution, true), 'r'), plain(row.monthPct, pctS(row.monthPct, 1))])) });
 }
 
-function page(report, number, preview, ...children) {
-  return h('article', { class: 'rp-page' },
-    h('header', { class: 'rp-cover' },
-      h('div', { class: 'rp-brand' }, h('img', { src: '/Analiz/iconV1.png', alt: '' }),
-        h('div', {}, h('b', {}, 'Analiz'), h('span', {}, 'PORTFÖY RAPORU'))),
-      h('span', { class: 'rp-badge' }, preview ? 'ÖNİZLEME' : report.complete ? 'AYLIK RAPOR' : 'ARA RAPOR'),
-      h('h1', {}, number === 1 ? `${report.label} Portföy Raporu` : 'Pozisyonlar, Dağılım ve Risk'),
-      h('p', { class: 'rp-period' }, report.periodText)),
-    ...children,
-    h('footer', { class: 'rp-footer' },
-      h('span', {}, 'Kaynak: Midas (adet, fiyat), TEFAS (fon fiyatları), Yahoo Finance ve TCMB (kıyaslar). Getiriler zaman ağırlıklıdır; para yatırma/çekme getiri sayılmaz. Yatırım tavsiyesi değildir.'),
-      h('span', {}, `Oluşturma ${report.generated} · Sayfa ${number} / ${PAGE_COUNT}`)));
+const CLASSES = [['Fon', 'Yatırım fonları'], ['Hisse', 'Hisse senetleri'], ['ETF', 'Borsa yatırım fonları (ETF)'], ['Kripto', 'Kripto varlıklar'],
+  ['Tahvil', 'Tahvil ve eurobond · banka'], ['Diğer', 'Diğer varlıklar']];
+const classOf = (row) => (CLASSES.some(([key]) => key === row.group) ? row.group : 'Diğer');
+/* İkinci sayfaya sığan satır sayısı (sınıf başlıkları ve nakit dahil). Açıklamalar bu sayfadaysa yer azalır. */
+const ROOM = { withNotes: 24, alone: 34 };
+
+const cashRows = ({ mix: { end } }) => [['Türk lirası', end?.cashTL], ['Dolar', end?.cashUSD]].filter(([, value]) => value > 0.5);
+/** Pozisyon tablosunun toplam satırı dışındaki satır sayısı. */
+function positionLines(report) {
+  const cash = cashRows(report).length;
+  return report.positions.length + new Set(report.positions.map(classOf)).size + (cash ? cash + 1 : 0);
 }
+
+/** Pozisyonlar varlık sınıfına göre. Sığmıyorsa her sınıfta en büyükler yazılır, kalanı tek satırda toplanır. */
+function positionsTable(report, room) {
+  const { positions, endTotal, hasStartSnapshot } = report;
+  const groups = CLASSES.map(([key, title]) => ({ title, rows: positions.filter((row) => classOf(row) === key) })).filter((group) => group.rows.length);
+  const over = positionLines(report) - room;
+  const capOf = (count) => (over > 0 ? Math.max(2, Math.floor(count * (positions.length - over) / positions.length)) : count);
+  // Adet ve K/Z % telefonda gizlenir (opt): toplam satırları da aynı sütunları ayrı hücrede tutar.
+  const total = (text, value, cls, name = '') => tr([span(text, 2, name), td('', 'opt'), td(lira(value), 'r'), td(cls === 'total' ? '%100' : share(value, endTotal), 'r'), td(''), td('', 'opt')], cls);
+  const title = (text, count, value) => total([text, h('span', { class: 'n' }, ` ${count}`)], value, 'grp');
+  const sumOf = (rows) => rows.reduce((sum, row) => sum + row.value, 0);
+  const monthCell = (row) => {
+    if (row.frozen) return td(hasStartSnapshot ? 'sabit' : 'temerrüt', 'r na');
+    if (!hasStartSnapshot) return colored(row.totalPLTRY, lira(row.totalPLTRY, true), 0);
+    return isNum(row.monthPct) || isNum(row.startWeight) ? colored(row.monthPct, pctS(row.monthPct, 1), 1) : td('yeni', 'r na');
+  };
+  const line = (row) => tr([td(row.code, 'code'), td(assetName(row), 'nm', assetName(row)), plain(row.units, fmtUnits(row.units), 'opt'),
+    td(lira(row.value), 'r'), plain(row.weight, pct(row.weight)), monthCell(row), row.frozen ? td('—', 'r na opt') : plain(row.totalPct, pctS(row.totalPct, 1), 'opt')]);
+  const body = groups.flatMap(({ title: name, rows }) => {
+    const cap = capOf(rows.length);
+    const shown = rows.length > cap ? rows.slice(0, cap - 1) : rows;
+    const rest = rows.slice(shown.length);
+    return [title(name, rows.length, sumOf(rows)), ...shown.map(line),
+      rest.length ? total(`Diğer ${rest.length} varlık`, sumOf(rest), '', 'nm') : null];
+  });
+  const cash = cashRows(report);
+  return table({ label: 'Pozisyonlar', fit: true, cls: `kp-pos${positions.some((row) => row.code.length > 6) ? ' kp-isin' : ''}`,
+    head: [['Kod', 'kp-code'], ['Varlık'], ['Adet / nominal', 'r kp-units opt'], ['Değer', 'r kp-val'], ['Ağırlık', 'r kp-w'],
+      [hasStartSnapshot ? 'Ay içi' : 'Toplam K/Z', 'r kp-mo'], ['K/Z %', 'r kp-pl opt']],
+    rows: [...body,
+      cash.length ? title('Nakit ve bekleyen emirler', cash.length, report.cash) : null,
+      ...cash.map(([name, value]) => tr([td('NAKİT', 'code'), td(name, 'nm'), td('—', 'r na opt'), td(lira(value), 'r'), td(share(value, endTotal), 'r'), td(''), td('', 'opt')])),
+      total('Toplam', endTotal, 'total')] });
+}
+
+/* --------------------------------------------------------------- sayfalar */
 
 function renderReport(report, { preview }) {
   const m = report.periods.month;
   const real = report.comparisonRows[0]?.realMonth;
   const change = m ? m.endValue - m.startValue : null;
+  const { risk } = report;
   const shortNote = `Bu dönem için en az iki kayıtlı gün gerekiyor (ilk kayıt ${fmtDate(report.firstDate)}). Getiri ve kıyaslar sonraki işlem günlerinde dolacak.`;
-  report.generated = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium' }).format(new Date());
-  report.periodText = `${m ? `${fmtDate(m.startDate)} – ${fmtDate(m.endDate)}` : report.label} · ${report.risk.positionCount || 0} varlık · ilk kayıt ${fmtDate(report.firstDate)}`;
+  const generated = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeZone: 'Europe/Istanbul' }).format(new Date());
+  const period = m ? `${fmtDate(m.startDate)} – ${fmtDate(m.endDate)}` : report.label;
+  const assets = `${risk.positionCount || 0} varlık${report.cash > 0.5 ? ' ve nakit' : ''}`;
+  const no = numbering();
+  const foot = (number) => footer(SOURCE, `Oluşturma ${generated}`, number, PAGE_COUNT);
+
+  const notes = () => section({ no: no(), title: 'Açıklamalar' }, list([
+    `Değerler hesaba kaydedilen günlük toplamlardan gelir (ilk kayıt ${fmtDate(report.firstDate)}); hafta sonları atlanır.`,
+    report.frozenCodes.length ? `${report.frozenCodes.join(', ')} temerrüttedir; fiyatı Midas’taki değerde sabittir, getiri ve K/Z hesaplanmaz.` : '',
+    'Kıyaslar: BIST 100, S&P 500 (TL), gram altın, dolar (Yahoo Finance); PPF ortalaması TEFAS para piyasası fonlarından; TÜFE TCMB/TÜİK verisinden.',
+    'Stopaj tahminidir: hisse yoğun fonlarda %0, diğer fonlarda %17,5; portföy değerini etkilemez.',
+  ].filter(Boolean), true));
+  // Varlık çoksa açıklamalar birinci sayfaya alınır, ikinci sayfada pozisyonlara yer açılır.
+  const notesFirst = positionLines(report) > ROOM.withNotes;
 
   /* ------------------------------------------------------------- sayfa 1 */
   const compareRows = report.comparisonRows.filter((row) => row.key !== 'TUFE' || isNum(row.month));
-  const chartBox = h('div', { class: 'chart' });
-  const bridge = m ? [
-    { label: 'Ay başı değeri', value: m.startValue, total: true },
-    { label: 'Yatırılan para', value: m.deposits },
-    { label: 'Çekilen para', value: -m.withdrawals },
-    { label: 'Temettü', value: m.dividends },
-    { label: 'Piyasa etkisi', value: m.market },
-    { label: 'Ay sonu değeri', value: m.endValue, total: true },
-  ] : [];
-
-  const page1 = page(report, 1, preview,
-    h('div', { class: 'rp-kpis' },
-      kpi('Ay sonu değeri', tl(m?.endValue ?? report.endTotal),
-        isNum(change) ? `${tlSigned(change)} değişim` : 'ay başı kaydı bekleniyor'),
-      kpi('Aylık getiri', pctText(m?.twr), 'para hareketlerinden arındırılmış', tone(m?.twr)),
-      kpi('Reel getiri', pctText(real), 'TÜFE düşülmüş', tone(real)),
-      kpi('Net para girişi', m ? tlSigned(m.deposits - m.withdrawals) : '—',
-        `temettü ${tl(m?.dividends || 0)}`)),
-    block('Bu ayın getirisi: portföy ve kıyaslar', 'brand',
-      m ? divergingRows(compareRows.filter((row) => isNum(row.month))
-        .map((row) => ({ label: row.label, value: row.month, main: row.key === 'PORTFOY' })), (value) => pctSigned(value, 2))
-        : empty(shortNote)),
-    block('Dönem tablosu', 'brand',
-      h('table', { class: 'rp-table' },
-        h('thead', {}, h('tr', {},
-          h('th', { style: 'width:30%' }, 'Varlık / endeks'), h('th', { class: 'r' }, 'Bu ay'), h('th', { class: 'r' }, 'Bu ay reel'),
-          h('th', { class: 'r' }, 'Yılbaşından'), h('th', { class: 'r' }, 'Başlangıçtan'), h('th', { class: 'r hide-sm' }, 'Başl. reel'))),
-        h('tbody', {}, compareRows.map((row) => h('tr', { class: row.key === 'PORTFOY' ? 'main' : '' },
-          h('td', {}, row.label), pctCell(row.month), pctCell(row.realMonth), pctCell(row.ytd), pctCell(row.inception),
-          h('td', { class: `r hide-sm ${tone(row.realInception)}` }, pctText(row.realInception)))))),
-      h('p', { class: 'rp-note' }, `Yılbaşı ve başlangıç sütunları ${fmtDate(report.firstDate)} tarihli ilk kayıttan itibaren hesaplanır. TÜFE son açıklanan aya kadardır.`)),
-    block('Dönem içi seyir (başlangıç = 100)', 'brand', m ? chartBox : empty(shortNote)),
-    h('div', { class: 'rp-two' },
-      block('Değer köprüsü', 'brand',
-        m ? divergingRows(bridge, (value, row) => (row.total ? tl(value) : tlSigned(value))) : empty(shortNote)),
-      block('Öne çıkanlar', 'brand',
-        report.insights.length ? h('ul', { class: 'rp-list' }, report.insights.map((text) => h('li', {}, text)))
-          : empty('Ay ilerledikçe öne çıkan gelişmeler burada özetlenir.'))));
+  const chart = report.chart.series.filter((item) => CHART_LINES[item.key])
+    .map((item) => ({ name: CHART_LINES[item.key][0], kind: CHART_LINES[item.key][1], values: item.values }));
+  const hasChart = m && report.chart.dates.length >= 3;
+  const page1 = page(
+    band(preview ? 'ÖNİZLEME' : report.complete ? 'AYLIK RAPOR' : 'ARA RAPOR'),
+    head(`${report.label} Portföy Raporu`, `${assets} · ilk kayıt ${fmtDate(report.firstDate)}`,
+      [['Dönem', period], ['Rapor tarihi', generated], ['Gizlilik', 'Kişiye özel']]),
+    kpis(
+      kpi('Ay sonu değeri', lira(m?.endValue ?? report.endTotal), isNum(change) ? `${lira(change, true)} değişim` : 'ay başı kaydı bekleniyor'),
+      kpi('Aylık getiri', pctS(m?.twr), 'para hareketlerinden arındırılmış', tone(m?.twr)),
+      kpi('Reel getiri', pctS(real), 'TÜFE düşülmüş', tone(real)),
+      kpi('Net para girişi', m ? lira(m.deposits - m.withdrawals, true) : '—', `temettü ${lira(m?.dividends || 0)}`)),
+    section({ no: no(), title: 'Özet' }, report.insights.length ? list(report.insights) : empty('Ay ilerledikçe öne çıkan gelişmeler burada özetlenir.')),
+    cols(section({ no: no(), title: 'Portföy bileşimi' }, ...mixBlock(report)),
+      section({ no: no(), title: 'Değer köprüsü', aside: m ? period : '' }, m ? bridgeBlock(m) : empty(shortNote))),
+    section({ no: no(), title: 'Getiri ve kıyaslar' }, m ? returnsTable(compareRows) : empty(shortNote),
+      note(`Yılbaşı ve başlangıç sütunları ${fmtDate(report.firstDate)} tarihli ilk kayıttan itibaren hesaplanır. TÜFE son açıklanan aya kadardır.`)),
+    section({ no: no(), title: 'Dönem içi seyir', aside: hasChart ? `başlangıç (${fmtDate(report.chart.dates[0])}) = 100` : '', grow: hasChart },
+      hasChart ? lineChart({ dates: report.chart.dates, series: chart, dayLabel: (date) => `${date.slice(8, 10)}.${date.slice(5, 7)}`,
+        label: 'Portföy ve kıyaslar, dönem içi seyir' }) : empty(m ? 'Grafik için en az üç kayıtlı gün gerekiyor.' : shortNote)),
+    notesFirst ? notes() : null,
+    foot(1));
 
   /* ------------------------------------------------------------- sayfa 2 */
-  const showStart = report.hasStartSnapshot;
-  const moversNote = showStart ? 'Bu ay yok' : 'Varlık bazında katkı, önceki ay sonu pozisyon kaydı oluşunca görünür.';
-  const allocTotal = report.allocation.reduce((sum, row) => sum + row.value, 0);
-  const valueMax = Math.max(1, ...report.positions.map((row) => row.value || 0));
-  const risk = report.risk;
+  const moversNote = report.hasStartSnapshot ? 'Bu ay yok.' : 'Varlık bazında katkı, önceki ay sonu pozisyon kaydı oluşunca görünür.';
+  const recorded = report.snapshotDate ? `${fmtDate(report.snapshotDate)} kaydı` : 'ay sonu kaydı';
+  const page2 = page(
+    band('VARLIKLAR'),
+    pageTitle('Pozisyonlar, dağılım ve risk', `${report.label} · ${period} · ${assets}`),
+    kpis(
+      kpi('En büyük pozisyon', risk.largestCode || '—', isNum(risk.largestWeight) ? `portföydeki payı ${pct(risk.largestWeight)}` : ''),
+      kpi('İlk 3 varlık', pct(risk.top3Weight), `${risk.positionCount} varlık içinde`),
+      kpi('En büyük düşüş', pctS(risk.maxDrawdown), 'ay içi, zirveden', tone(risk.maxDrawdown)),
+      kpi('Tahmini stopaj', lira(report.stopajTotal), 'satışta fon kârından')),
+    section({ no: no(), title: 'Varlık dağılımı' }, ...allocationBlock(report)),
+    cols(section({ no: no(), title: 'En çok kazandıranlar' }, moversTable(report.winners, 'En çok kazandıranlar', moversNote)),
+      section({ no: no(), title: 'En çok kaybettirenler' }, moversTable(report.losers, 'En çok kaybettirenler', moversNote))),
+    section({ no: no(), title: 'Pozisyonlar', aside: trackingStart() ? `${recorded} · K/Z ${fmtDate(trackingStart())} tarihinden beri` : recorded },
+      report.positions.length ? positionsTable(report, notesFirst ? ROOM.alone : ROOM.withNotes) : empty('Ay sonu pozisyon kaydı yok.'),
+      risk.largestWeight > 40 ? warn(`Portföyün %${Math.round(risk.largestWeight)} kadarı tek varlıkta (${risk.largestCode}); bu varlıktaki bir gelişme portföyün tamamını belirgin şekilde etkiler.`) : null),
+    notesFirst ? null : notes(),
+    foot(2));
 
-  const page2 = page(report, 2, preview,
-    h('div', { class: 'rp-kpis' },
-      kpi('En büyük pozisyon', risk.largestCode || '—', isNum(risk.largestWeight) ? `portföyün ${pct(risk.largestWeight, 1)}` : ''),
-      kpi('İlk 3 varlık', pct(risk.top3Weight, 1), `${risk.positionCount} varlık içinde`),
-      kpi('En büyük düşüş', pctText(risk.maxDrawdown), 'ay içi, zirveden', tone(risk.maxDrawdown)),
-      kpi('Tahmini stopaj', tl(report.stopajTotal), 'satışta fon kârından')),
-    block('Varlık dağılımı', 'brand',
-      report.allocation.length ? h('div', {},
-        h('div', { class: 'rp-stack' }, report.allocation.map((row, index) => h('span', {
-          style: `flex:${Math.max(0.001, row.value)};background:${colorAt(index)}`, title: row.label,
-        }))),
-        h('div', { class: 'rp-legend' }, report.allocation.map((row, index) => h('div', {},
-          h('i', { style: `background:${colorAt(index)}` }),
-          h('span', {}, row.label),
-          h('b', {}, allocTotal > 0 ? pct(row.value / allocTotal * 100, 1) : '—'),
-          showStart ? h('em', { class: 'dim', style: 'font-style:normal;font-size:8.5px' },
-            isNum(row.startWeight) ? `önceki ${pct(row.startWeight, 1)}` : 'yeni') : null))))
-        : empty('Ay sonu pozisyon kaydı yok. Ay içinde siteyi bir kez açmak kaydı oluşturur.')),
-    h('div', { class: 'rp-two' },
-      block('En çok kazandıranlar', 'up', moversTable(report.winners, 'up', moversNote)),
-      block('En çok kaybettirenler', 'down', moversTable(report.losers, 'down', moversNote))),
-    block('Pozisyonlar', 'brand',
-      report.positions.length ? h('table', { class: 'rp-table' },
-        h('thead', {}, h('tr', {},
-          h('th', { style: 'width:30%' }, 'Varlık'), h('th', { class: 'r hide-sm' }, 'Adet'), h('th', { class: 'r' }, 'Değer'),
-          h('th', { class: 'r' }, 'Ağırlık'), h('th', { class: 'r' }, showStart ? 'Ay içi' : trackingStart() ? `K/Z (${fmtDate(trackingStart())}’ten beri)` : 'Toplam K/Z'),
-          h('th', { class: 'r hide-sm' }, 'K/Z %'), h('th', { class: 'bar-col' }, ''))),
-        h('tbody', {}, report.positions.map((row) => h('tr', {},
-          h('td', {}, h('b', { class: 'mono' }, row.code), ' ', h('span', { class: 'nm' }, row.label || '')),
-          h('td', { class: 'r hide-sm' }, fmtUnits(row.units)),
-          h('td', { class: 'r' }, tl(row.value)),
-          h('td', { class: 'r' }, isNum(row.weight) ? pct(row.weight, 1) : '—'),
-          showStart
-            ? h('td', { class: `r ${tone(row.monthPct)}` }, row.frozen ? 'sabit' : pctText(row.monthPct, 1))
-            : h('td', { class: `r ${tone(row.totalPLTRY)}` }, row.frozen ? 'temerrüt' : isNum(row.totalPLTRY) ? tlSigned(row.totalPLTRY) : '—'),
-          h('td', { class: `r hide-sm ${tone(row.totalPct)}` }, row.frozen ? '—' : pctText(row.totalPct, 1)),
-          h('td', { class: 'bar-col' }, bar(row.value || 0, valueMax, 'brand'))))),
-        report.cash > 0.5 ? h('tfoot', {}, h('tr', {},
-          h('td', {}, 'Nakit ve bekleyen emirler'), h('td', { class: 'hide-sm' }, ''), h('td', { class: 'r' }, tl(report.cash)),
-          h('td', { class: 'r' }, report.endTotal > 0 ? pct(report.cash / report.endTotal * 100, 1) : '—'),
-          h('td', {}, ''), h('td', { class: 'hide-sm' }, ''), h('td', { class: 'bar-col' }, ''))) : null)
-        : empty('Ay sonu pozisyon kaydı yok.'),
-      risk.largestWeight > 40 ? h('div', { class: 'rp-alert' },
-        `Portföyün %${Math.round(risk.largestWeight)} kadarı tek varlıkta (${risk.largestCode}); bu varlıktaki bir gelişme portföyün tamamını belirgin şekilde etkiler.`) : null),
-    block('Notlar', 'brand', h('ul', { class: 'rp-list' },
-      h('li', {}, `Değerler hesaba kaydedilen günlük toplamlardan gelir (ilk kayıt ${fmtDate(report.firstDate)}); hafta sonları atlanır.`),
-      report.frozenCodes.length ? h('li', {}, `${report.frozenCodes.join(', ')} temerrüttedir; fiyatı Midas’taki değerde sabittir, getiri ve K/Z hesaplanmaz.`) : null,
-      h('li', {}, 'Kıyaslar: BIST 100, S&P 500 (TL), gram altın, dolar (Yahoo Finance); PPF ortalaması TEFAS para piyasası fonlarından; TÜFE TCMB/TÜİK verisinden.'),
-      h('li', {}, 'Stopaj tahminidir: hisse yoğun fonlarda %0, diğer fonlarda %17,5; portföy değerini etkilemez.'))));
-
-  const doc = h('div', { class: 'rp-doc' }, page1, page2);
-  // Grafik DOM'a eklendikten sonra çizilir.
-  requestAnimationFrame(() => {
-    if (!m) return;
-    lineChart(chartBox, {
-      dates: report.chart.dates, height: 170,
-      xFormat: (date) => `${date.slice(8, 10)}/${date.slice(5, 7)}`,
-      yFormat: (value) => value.toFixed(0),
-      valueFormat: (value) => value.toFixed(2),
-      series: report.chart.series.map((series) => ({
-        name: series.label, values: series.values,
-        color: LINE_COLORS[series.key] || 'var(--c6)',
-        width: series.key === 'PORTFOY' ? 2.6 : 1.4, fill: series.key === 'PORTFOY',
-      })),
-    });
-  });
-  return doc;
+  return h('div', { class: 'rp-doc' }, page1, page2);
 }
 
 export function renderRapor() {
@@ -223,7 +241,10 @@ export function renderRapor() {
   let shownMonth = null;
   const printButton = h('button', {
     class: 'btn btn-primary', type: 'button',
-    onclick: () => {
+    onclick: async () => {
+      await loadReportFont();
+      const doc = holder.querySelector('.rp-doc');
+      if (doc) fitPages(doc);
       const previous = document.title;
       document.title = `Analiz-Portfoy-Raporu-${shownMonth || ''}`; // PDF dosya adı
       window.print();
@@ -232,7 +253,9 @@ export function renderRapor() {
   }, '⤓ PDF olarak indir');
   const show = (month, preview = false) => {
     shownMonth = month;
-    holder.replaceChildren(renderReport(buildMonthlyReport(input(month)), { preview }));
+    const doc = renderReport(buildMonthlyReport(input(month)), { preview });
+    holder.replaceChildren(doc);
+    requestAnimationFrame(() => { if (doc.isConnected) autoFit(doc); }); // ölçü için sayfada olmalı
   };
   const toolbar = (...actions) => h('div', { class: 'rp-toolbar no-print' },
     h('div', {}, h('h2', {}, 'Aylık portföy raporu'),

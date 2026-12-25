@@ -612,6 +612,7 @@ def _version_assets(out_dir: Path) -> None:
     index = out_dir / "index.html"
     html = index.read_text(encoding="utf-8")
     for attr, path in (("href", "assets/css/style.css"), ("href", "assets/css/goal.css"),
+                       ("href", "assets/css/rapor.css"),
                        ("href", "assets/css/themes.css"), ("href", "assets/css/atlas.css"),
                        ("src", "assets/js/app.js")):
         old = f'{attr}="{path}"'

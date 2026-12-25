@@ -75,7 +75,7 @@ html[data-palette="atlas"] .sec-amber { --sec: var(--amber, #a8741c); }
 /* ----------------------------------------------------- yazı ve ortak bileşenler */
 
 html[data-palette="atlas"] body { font-size: 14px; letter-spacing: -.012em; }
-html[data-palette="atlas"] :is(.sec-title h2, .card-head h2, .goal-title h2, .rp-toolbar h2, .at-page h2, .modal-head h2, .auth-card h1) {
+html[data-palette="atlas"] :is(.sec-title h2, .card-head h2, .goal-title h2, .rp-toolbar h2, .at-page h2:where(:not(.rp-doc *)), .modal-head h2, .auth-card h1) {
   font: 400 1.4375rem/1.22 var(--serif); letter-spacing: -.035em; }
 html[data-palette="atlas"] .hero h2 { font: 640 clamp(2rem, 3.4vw, 3.1rem)/1.15 var(--sans); letter-spacing: -.035em; }
 html[data-palette="atlas"] .hero-eyebrow { font-family: var(--sans); color: var(--band-warm, #f9dbab); letter-spacing: .09em; }
@@ -331,7 +331,6 @@ html[data-palette="atlas"] .at-report .btn { border-color: rgba(255, 255, 255, .
 html[data-palette="atlas"] .at-report .btn-primary { border-color: #fff; background: #fff; color: var(--band-ink, #103b2f); }
 .at-preview:not(.is-open) { position: absolute; top: 0; left: -200vw; width: 820px; visibility: hidden; pointer-events: none; }
 .at-preview.is-open { max-width: 100%; overflow-x: auto; }
-html[data-palette="atlas"] .rp-doc { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 15px; letter-spacing: normal; } /* PDF'in yazısı */
 
 /* Ayarlar */
 .at-account { display: grid; gap: 18px; align-content: start; min-width: 0; }
@@ -385,7 +384,7 @@ html[data-palette="atlas"] .at-status h2 { margin: 20px 0 4px; font: 640 1.75rem
   html[data-palette="atlas"] :is(.topbar-inner, .footer) { padding-inline: 14px; }
   html[data-palette="atlas"] .icon-btn { width: 40px; height: 40px; }
   html[data-palette="atlas"] .quote-time { max-width: 72px; white-space: normal; text-align: right; line-height: 1.25; font-size: .6875rem; }
-  html[data-palette="atlas"] :is(.sec-title h2, .card-head h2, .goal-title h2, .rp-toolbar h2, .at-page h2, .modal-head h2) { font-size: 1.25rem; }
+  html[data-palette="atlas"] :is(.sec-title h2, .card-head h2, .goal-title h2, .rp-toolbar h2, .at-page h2:where(:not(.rp-doc *)), .modal-head h2) { font-size: 1.25rem; }
   html[data-palette="atlas"] .sec-head { padding: 13px; }
   html[data-palette="atlas"] .sec-body { padding: 14px; }
   html[data-palette="atlas"] .seg button { padding-inline: 7px; }
