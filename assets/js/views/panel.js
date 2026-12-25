@@ -18,6 +18,7 @@ import {
   groupAssetRows, assetType, midasStockAccountValue, assetLabel, FROZEN_FUND_CODES,
 } from '../asset-groups.js';
 import { summarizeClasses } from '../account-summary.js';
+import { readFromOrders } from '../midas-merge.js';
 import { groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
 import { remember } from '../screen-memory.js';
@@ -117,7 +118,9 @@ export function renderPanel(ctx) {
     && (expectsCryptoSnapshot || Boolean(midasSnapshot?.cryptoScanFailedAt));
   const missingStockSnapshot = !stockPositionsCaptured && !stockSummaryCaptured
     && (expectsStockSnapshot || Boolean(midasSnapshot?.stockScanFailedAt));
-  const midasSnapshotComplete = !missingStockSnapshot && !missingCryptoSnapshot;
+  // Önceki sürümün kaydettiği hatalı okuma: varlık listesi emir geçmişinden. Yenisi okunana kadar bu rakamlar kaydedilmez.
+  const wrongPositionList = stockPositionsCaptured && readFromOrders(midasSnapshot.positions);
+  const midasSnapshotComplete = !missingStockSnapshot && !missingCryptoSnapshot && !wrongPositionList;
   // Show the verified account subtotal even if another Midas workspace could
   // not be read. Hiding a valid ~₺400k investment snapshot because Crypto is
   // missing made the panel look empty and concealed which account was missing.
@@ -146,7 +149,7 @@ export function renderPanel(ctx) {
     return null;
   })();
   const openingRows = stockPositionsCaptured ? dayOpeningRows(todayInIstanbul(), previousTradingDay) : null;
-  if (stockPositionsCaptured) {
+  if (stockPositionsCaptured && !wrongPositionList) {
     const dayRows = {};
     for (const row of snapshotPositions) {
       const purchasePL = isNum(row.purchasePLTRY) ? row.purchasePLTRY : row.totalPLTRY;
@@ -267,6 +270,14 @@ export function renderPanel(ctx) {
     root.append(h('div', { class: 'notice warn' },
       `${missingPositionScans.join(' ve ')} henüz doğrulanmadı. Emir geçmişindeki işlemler açık pozisyon olarak kullanılmıyor; ilgili Midas görünümünde Pozisyonlar tablosunu açıp aktarımı çalıştır.`));
   }
+  if (wrongPositionList) {
+    root.append(h('div', { class: 'notice warn' },
+      h('strong', {}, 'Son Midas okuması hatalı: varlık listesi yerine emir geçmişi okunmuş. '),
+      'Aşağıdaki toplam, kazanç ve dağılım doğru değil; yeniden okuyana kadar kaydedilmez. Midas’ta Pozisyonlar tablosu ekranda görünürken yeniden oku. ',
+      h('button', {
+        class: 'btn btn-sm', type: 'button', style: 'margin-left:6px', onclick: () => navigate('islemler'),
+      }, 'Midas’tan yeniden oku')));
+  }
   const lastStockScanFailed = midasSnapshot?.stockScanFailedAt
     && (!midasSnapshot.stockCapturedAt || midasSnapshot.stockScanFailedAt > midasSnapshot.stockCapturedAt);
   const lastCryptoScanFailed = midasSnapshot?.cryptoScanFailedAt
@@ -362,7 +373,7 @@ export function renderPanel(ctx) {
   /* ------------------------------------------------- para giriş/çıkış tespiti */
 
   // Yeni taramada fiyatla açıklanamayan fark para giriş/çıkışı olarak sorulur (panel-cashflow.js).
-  checkScanCashflow({ snapshotPositions, stockAccount, cryptoHasHoldings });
+  if (!wrongPositionList) checkScanCashflow({ snapshotPositions, stockAccount, cryptoHasHoldings });
   const cashflowNotice = pendingCashflowNotice(ctx);
   if (cashflowNotice) root.append(cashflowNotice);
   // Geç okutulan taramada aradaki günler düzeltilir; değer değiştiyse panel yeniden çizilir.

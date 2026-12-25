@@ -13,7 +13,8 @@ export async function requestServerLiveQuotes(codes = [], cryptoCodes = []) {
   return data.quotes || {};
 }
 // 0.32.0: kısmen gerçekleşen emirler, tam fiyat ve okumanın dökümü (readReport). Daha eskisi emir atlayabilir.
-const REQUIRED_READER_VERSION = '0.32.1';
+// 0.33.0: emir geçmişi tablosu varlık listesi (Pozisyonlar) yerine okunmaz.
+const REQUIRED_READER_VERSION = '0.33.0';
 const RELOAD_STEPS = 'Edge’de edge://extensions sayfasını aç, “Analiz · Midas işlem aktarımı” kartında Yenile’ye (Yeniden yükle) bas; sonra Midas ve Analiz sekmelerini yenile (F5).';
 
 function compareVersions(left, right) {
@@ -42,7 +43,7 @@ function requestReaderVersion(timeoutMs = 5000) {
       if (!data.response?.ok || !version) {
         reject(new Error(`Midas eklentisinin sürümü okunamadı. ${RELOAD_STEPS}`));
       } else if (compareVersions(version, REQUIRED_READER_VERSION) < 0) {
-        reject(new Error(`Midas eklentisi eski (${version}); ${REQUIRED_READER_VERSION} gerekiyor, eskisi bazı emirleri atlıyor. ${RELOAD_STEPS}`));
+        reject(new Error(`Midas eklentisi eski (${version}); ${REQUIRED_READER_VERSION} gerekiyor, eskisi emir geçmişini varlık listesi sanabiliyor. ${RELOAD_STEPS}`));
       } else resolve(version);
     }
     window.addEventListener('message', receive);

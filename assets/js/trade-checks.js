@@ -115,7 +115,7 @@ export function salesWithoutPurchase({ trades = [], manual = [], baselineRows = 
 /**
  * Emir geçmişi okumasının dökümü. report: eklentinin saydıkları (readReport); rows: okunan satırlar.
  * @returns {{ at, total, seen, missing, extra, dropped, droppedList: string[], unread: string[], unknown: string[],
- *   partial, stoppedEarly, complete }}; okuma reddedildiyse (bkz. judgeRead) kayda broken da yazılır
+ *   partial, stoppedEarly, complete }}; okuma reddedildiyse kayda broken (judgeRead) ya da wrongList (judgePositions) da yazılır
  */
 export function summarizeRead({ report = null, rows = [], at = '' }) {
   const count = (value) => (Number(value) > 0 ? Number(value) : 0);
@@ -142,6 +142,7 @@ export function readProblems(read) {
   if (!read || read.complete) return [];
   const again = 'Midas’ta Emir geçmişini açık bırakıp “Midas’ın Tamamını Yeniden Oku”ya bas.';
   if (read.broken) return [`Okuma hatalıydı (${num(read.broken)} emrin fiyatı ya da tutarı tutmuyordu) ve hiçbir şey kaydedilmedi. ${again}`];
+  if (read.wrongList) return ['Son okumada varlık listesi okunamadı ve hiçbir şey kaydedilmedi. Midas’ta Pozisyonlar tablosu ekranda görünürken yeniden oku.'];
   return [
     read.missing ? `Midas ${read.total ? `${num(read.total)} emir gösteriyor, ` : ''}${num(read.missing)} emir okunamadı. ${again}` : '',
     read.unread?.length ? `Bilgisi eksik okunan emir: ${listed(read.unread)}. Bu emirler kaydedilmedi; Midas’ta bakıp elle ekle.` : '',

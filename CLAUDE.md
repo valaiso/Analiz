@@ -29,7 +29,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Tahvil, eurobond | `bonds.js` |
 | Vergi | `tax.js` (FIFO stopaj), `tax-report.js` (beyan sınırları) |
 | Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 sayfalar), `views/bulten.js` (antet, tablo, grafik parçaları), `css/rapor.css` |
-| Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme, `judgeRead`: bozuk okumayı reddetme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
+| Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme, `judgeRead`: bozuk okumayı, `judgePositions`: yanlış ya da eksik varlık listesini reddetme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
 | Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları, `summarizeRead`: okumanın eksikleri); sonuç Ayarlar'da |
 | Yedek | `store.js` (`exportJSON`, `importJSON`; birleştirmede eksikleri `midas-merge.js` → `absentTrades` bulur), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
@@ -85,6 +85,9 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
   Toplam ancak adet × gösterilen fiyatla uyuşuyorsa kullanılır.
 - **Bozuk okuma kaydı değiştiremez.** Fiyatı kayıttakinden %10'dan çok ayrılan satır atlanır; üç ya da daha çoksa (`judgeRead`) okumanın
   tamamı, tarama kaydı ve hesap özeti dahil, yazılmaz. Eklenti değişince Midas'ın satırı iç içe kutulardan oluşan hâliyle de denenir.
+- **Varlık listesi de denetlenir.** Emir geçmişi tablosundan okunan (`readFromOrders`) ya da bir varlığın satışı görünmeden düştüğü liste
+  (`judgePositions`) kaydedilmez: temerrütteki fon (THF, TP2) listede yoksa değeri nakit sanılır ve bütün rakamlar bozulur. Midas toplamı ile
+  varlık listesi hep aynı okumadan olmalı; liste okunamazsa toplam da eski kalır.
 - `store-*.js` dosyaları `createX(store)` biçimindedir; modül düzeyinde durum tutma, testler her cihaza ayrı durum kurar.
 - Aynı gün alım satımda saat yoksa alış satıştan önce sayılır. Hafta sonu değeri cumaya yazılır. Takip başlangıcından önceki veri gösterilmez.
 - Tahvil değeri iki ödeme arasında sabittir; alış para girişi, kupon para çıkışı sayılır (`bonds.js` başındaki açıklama).

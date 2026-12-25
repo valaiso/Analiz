@@ -145,6 +145,47 @@ export function judgeRead(plan, rows = [], { crypto = false } = {}) {
   };
 }
 
+/** Yalnızca emir geçmişi tablosunda bulunan sütunlar; Pozisyonlar tablosunda yoktur. */
+const ORDER_COLUMNS = new Set(['Durum', 'Emir tipi', 'Alış/satış', 'Emir tarihi']);
+
+/** Varlık listesi yanlışlıkla emir geçmişi tablosundan mı okunmuş (25 Aralık 2026: temerrütteki fon nakit sayıldı)? */
+export const readFromOrders = (positions) => (Array.isArray(positions) ? positions : [])
+  .some((row) => (row?.domCells || []).some((cell) => ORDER_COLUMNS.has(cell?.header)));
+
+/**
+ * Okunan varlık listesi güvenilir mi? Emir geçmişinden okunan liste reddedilir. Önceki okumadaki bir varlık satışı
+ * görünmeden kaybolmuş ya da azalmışsa ve değeri Midas toplamında açıklanamayan nakit olarak duruyorsa liste eksiktir.
+ * Fonun parası gerçekten ödendiyse nakit bakiyesi artar ya da toplam düşer; o liste kabul edilir.
+ * prior: önceki okuma (positions, summary); since: onun günü; trades: işlem listeleri (kayıtlı olan, şimdi okunan);
+ * usdRate: dolar kuru.
+ * @returns {{ reason: 'emir'|'eksik', codes: string[] } | null}
+ */
+export function judgePositions({ positions = [], summary = null, prior = null, since = '', trades = [], usdRate = null }) {
+  if (readFromOrders(positions)) return { reason: 'emir', codes: [] };
+  const before = prior?.positionsCaptured === true && !readFromOrders(prior.positions) ? prior.positions || [] : [];
+  const isUsd = (row) => row.currency === 'USD';
+  const rate = Number(usdRate) > 0 ? Number(usdRate) : null;
+  if (!before.length || (!rate && [...before, ...positions].some(isUsd))) return null;
+  const valueOf = (row, units = row.units) => (units > 0 && row.price > 0 ? units * row.price * (isUsd(row) ? rate : 1) : 0);
+  const sold = (code) => Math.max(0, ...trades.map((list) => (list || [])
+    .filter((t) => upper(t.code) === upper(code) && typeOf(t) === 'SAT' && String(t.date || '').slice(0, 10) >= since)
+    .reduce((sum, t) => sum + (Number(t.units) || 0), 0)));
+  const now = new Map(positions.map((row) => [upper(row.code), Number(row.units) || 0]));
+  const lost = before.map((row) => ({ code: row.code, value: valueOf(row, row.units - sold(row.code) - (now.get(upper(row.code)) || 0)) }))
+    .filter((item) => item.value > 0).sort((a, b) => b.value - a.value);
+  const lostValue = lost.reduce((sum, item) => sum + item.value, 0);
+  const total = Number.isFinite(summary?.totalValue) ? summary.totalValue : null;
+  if (lostValue <= Math.max(100, 0.02 * (total ?? before.reduce((sum, row) => sum + valueOf(row), 0)))) return null;
+  if (total !== null) {
+    const amount = (key) => Number(summary[key]) || 0;
+    const known = Math.max(amount('tryCash') + amount('trySettlement'), amount('tryBuyingPower')) + amount('usdBalance') * (rate || 0);
+    // Midas fon fiyatını kuruşa yuvarlar; çok adetli fonda bu birkaç yüz lira fark yapar.
+    const rounding = positions.reduce((sum, row) => sum + (isUsd(row) ? 0 : (Number(row.units) || 0) * 0.005), 0);
+    if (total - positions.reduce((sum, row) => sum + valueOf(row), 0) - known - rounding < lostValue / 2) return null;
+  }
+  return { reason: 'eksik', codes: lost.filter((item) => item.value >= lostValue * 0.02).map((item) => item.code) };
+}
+
 /** Saatten bağımsız işlem anahtarı: aynı gün, kod, yön ve adet. */
 export const tradeKey = (t) => [String(t.date || '').slice(0, 10), upper(t.code), typeOf(t),
   Math.round(Number(t.units) * 1e8) / 1e8].join('|');

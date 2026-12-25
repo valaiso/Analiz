@@ -198,6 +198,7 @@ html[data-palette="atlas"] .footer { max-width: 1350px; padding-inline: 32px; }
 .at-day span { display: inline-flex; align-items: center; gap: 3px; padding: 4px 8px; border-radius: 7px; background: rgba(255, 255, 255, .09); font-size: .75rem; font-weight: 690; }
 .at-day :is(span, b) { color: var(--band-up, #c5f1b2); font-variant-numeric: tabular-nums; }
 .at-day.is-down :is(span, b) { color: var(--band-down, #ffc3b5); }
+.at-scope { margin: 12px 0 0; font-size: .75rem; line-height: 1.5; color: var(--band-text, #d0e6db); }
 .at-gain { display: flex; gap: 36px; font-size: .8125rem; color: var(--band-text, #cde1d7); }
 .at-gain b { display: block; margin-top: 7px; font-size: 1.3125rem; font-weight: 600; letter-spacing: -.035em; color: #fff; font-variant-numeric: tabular-nums; }
 .at-goal { width: 28%; margin-left: auto; padding: 20px 22px; border: 1px solid rgba(255, 255, 255, .19); border-radius: 15px; background: var(--band-box, rgba(10, 54, 44, .66));

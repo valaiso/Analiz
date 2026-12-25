@@ -10,7 +10,7 @@ import {
   recordScanTrades, recordMidasRead, trackingBaseline, trackingStart, getMidasAccountSnapshot,
 } from '../store.js';
 import { currentMidasPositions, FROZEN_FUND_CODES } from '../asset-groups.js';
-import { judgeRead, samePrice } from '../midas-merge.js';
+import { judgePositions, judgeRead, samePrice } from '../midas-merge.js';
 import { istanbulDay } from '../scan-rebuild.js';
 import { compareUnits, readProblems, salesWithoutPurchase, summarizeRead } from '../trade-checks.js';
 import { tonedSection, paginatedRows } from './common.js';
@@ -97,6 +97,16 @@ function noteRead(result, account) {
   return read;
 }
 
+/** Reddedilen okumayı anlatan pencere. */
+function showRefusal(reason, advice, detail) {
+  let close;
+  close = openModal('Midas okuması hatalı', h('div', { class: 'stack' },
+    h('div', { class: 'notice warn' }, h('strong', {}, 'Hiçbir şey kaydedilmedi, kayıtların olduğu gibi duruyor. '), reason),
+    h('p', {}, advice), h('p', { class: 'dim' }, detail),
+    h('div', { class: 'btn-row', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => close() }, 'Tamam'))));
+}
+
 /**
  * Okuma bozuksa (bkz. judgeRead) hiçbir şey kaydedilmez, kullanıcıya kısaca söylenir. Dönen değer: reddedildi mi?
  * Tarama kaydından ve hesap özetinden önce çağrılır.
@@ -112,14 +122,30 @@ async function refuseBrokenRead(rows, read, account) {
   const examples = (unverified.length ? unverified : doubtful).slice(0, 5)
     .map((row) => `${fmtDate(row.date)} ${row.code} ${fmtUnits(row.units)} × ${money(row.price)}`).join(' · ');
   logMidas(`OKUMA REDDEDİLDİ: ${count} emrin fiyatı ya da tutarı tutmuyor (${examples}). Hiçbir kayıt değişmedi.`);
-  let close;
-  close = openModal('Midas okuması hatalı', h('div', { class: 'stack' },
-    h('div', { class: 'notice warn' }, h('strong', {}, 'Hiçbir şey kaydedilmedi, kayıtların olduğu gibi duruyor. '),
-      `Okunan ${count} emrin fiyatı ya da tutarı tutmuyor; bu yüzden okumanın tamamı reddedildi.`),
-    h('p', {}, 'Midas sekmesini yenile (F5), Emir geçmişi’ni aç ve bir kez daha oku. Aynı uyarı yine çıkarsa Midas’ın sayfası değişmiştir, okuyucunun güncellenmesi gerekir.'),
-    h('p', { class: 'dim' }, `Örnek: ${examples}`),
-    h('div', { class: 'btn-row', style: 'justify-content:flex-end' },
-      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => close() }, 'Tamam'))));
+  showRefusal(`Okunan ${count} emrin fiyatı ya da tutarı tutmuyor; bu yüzden okumanın tamamı reddedildi.`,
+    'Midas sekmesini yenile (F5), Emir geçmişi’ni aç ve bir kez daha oku. Aynı uyarı yine çıkarsa Midas’ın sayfası değişmiştir, okuyucunun güncellenmesi gerekir.',
+    `Örnek: ${examples}`);
+  return true;
+}
+
+/**
+ * Varlık listesi yanlış tablodan okunmuşsa ya da eksikse (bkz. judgePositions) okumanın tamamı reddedilir; önceki okuma
+ * kalır. reading: { rows, positions, positionsCaptured, accountSummary }. Dönen değer: reddedildi mi?
+ */
+function refuseWrongPositions(reading, read) {
+  if (!reading.positionsCaptured) return false;
+  const prior = getMidasAccountSnapshot();
+  const problem = judgePositions({
+    positions: reading.positions, summary: reading.accountSummary, prior, since: istanbulDay(prior?.stockCapturedAt) || '',
+    trades: [allTransactions(), reading.rows], usdRate: usdTryAtIndex(Math.max(0, DB.calendar.length - 1)),
+  });
+  if (!problem) return false;
+  if (read) recordMidasRead('stock', { ...read, wrongList: problem.reason, complete: false });
+  const why = problem.reason === 'emir' ? 'Varlık listesi yerine emir geçmişi okundu.'
+    : `Varlık listesi eksik okundu: ${problem.codes.join(', ')} listede yok ya da adedi azalmış, satışı da görünmüyor.`;
+  logMidas(`OKUMA REDDEDİLDİ: ${why} Hiçbir kayıt değişmedi, önceki doğru okuma duruyor.`);
+  showRefusal(why, 'Midas sekmesini yenile (F5), Pozisyonlar tablosunun ve Emir geçmişi’nin ekranda göründüğünden emin ol, sonra bir kez daha oku.',
+    'Aynı uyarı yine çıkarsa Midas’ın sayfası değişmiştir, okuyucunun güncellenmesi gerekir.');
   return true;
 }
 
@@ -332,7 +358,7 @@ async function readMidas(ctx, button, { full = false } = {}) {
     }
     logMidas(`Midas okuyucu sürümü: ${result.extensionVersion}.`);
     const read = noteRead(result, 'stock');
-    if (await refuseBrokenRead(result.rows, read, 'stock')) return;
+    if (await refuseBrokenRead(result.rows, read, 'stock') || refuseWrongPositions(result, read)) return;
     // Son taramadan beri olan emirler (kapanan pozisyonlarınki dahil) aradaki günlerin düzeltmesi için saklanır.
     recordScanTrades(result.rows, 'stock');
     saveMidasAccountSnapshot({
@@ -417,6 +443,10 @@ async function readMidas(ctx, button, { full = false } = {}) {
     }, ctx, result.marketErrors || {}, () => trimSoldMarketAssets(Object.fromEntries(
       [...cycles].filter(([code]) => isSold(code)).map(([code, cycle]) => [code, cycle.lastDate]))));
   } catch (error) {
+    if (refuseWrongPositions(error, null)) {
+      logMidas(`HATA: ${error.message}`);
+      return;
+    }
     if (error.accountSummary || Object.prototype.hasOwnProperty.call(error, 'positionsCaptured') || error.positions?.length) {
       if (!accountLogged) logMidasAccount(error.accountSummary);
       saveMidasAccountSnapshot({

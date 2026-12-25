@@ -3,6 +3,8 @@
    Her store.js kopyası (testlerde her cihaz) kendi fotoğrafını createMidasSnapshot ile kurar; diğer
    modüller bu fonksiyonları store.js üzerinden içe aktarır. */
 
+import { readFromOrders } from './midas-merge.js';
+
 const MIDAS_SNAPSHOT_KEY = 'tefas-midas-account-snapshot-v1';
 
 /** store: { state (o anki durum), persist, GENERIC_CRYPTO_CODES } — store.js'in kendisi. */
@@ -43,8 +45,9 @@ export function createMidasSnapshot(store) {
     const hasCryptoUpdate = ['cryptoSummary', 'cryptoPositions', 'cryptoPositionsCaptured']
       .some((key) => Object.prototype.hasOwnProperty.call(snapshot, key));
     const capturedAt = snapshot.capturedAt || new Date().toISOString();
+    // Emir geçmişi tablosundan okunan liste varlık listesi değildir (bkz. midas-merge.js judgePositions).
     const stockCaptured = snapshot.positionsCaptured === true
-      && Array.isArray(snapshot.positions);
+      && Array.isArray(snapshot.positions) && !readFromOrders(snapshot.positions);
     const cryptoCaptured = snapshot.cryptoPositionsCaptured === true
       && Array.isArray(snapshot.cryptoPositions);
     const validCryptoPositions = cryptoCaptured ? snapshot.cryptoPositions.filter((position) => !GENERIC_CRYPTO_CODES.has(
@@ -70,13 +73,17 @@ export function createMidasSnapshot(store) {
       } else {
         // An incomplete screen scan must not erase the last valid snapshot. Old
         // snapshots without an authority marker are deliberately not trusted.
+        // Toplam ve varlıklar aynı okumadan olmalı: yeni toplam eski listeyle birleşirse aradaki
+        // fiyat farkı nakit sanılır. Saklanan bir liste varsa onun toplamı da kalır.
+        const keepsPositions = prior.positionsSource === 'midas-visible-v1' && prior.positionsCaptured === true;
+        const newSummary = summaryValid && !keepsPositions;
         midasSnapshot = {
           ...midasSnapshot,
-          summary: summaryValid ? snapshot.summary : prior.summary,
-          summarySource: summaryValid ? 'midas-visible-v1' : prior.summarySource,
-          summaryCapturedAt: summaryValid ? capturedAt : prior.summaryCapturedAt || null,
+          summary: newSummary ? snapshot.summary : prior.summary,
+          summarySource: newSummary ? 'midas-visible-v1' : prior.summarySource,
+          summaryCapturedAt: newSummary ? capturedAt : prior.summaryCapturedAt || null,
           positions: prior.positionsSource === 'midas-visible-v1' ? prior.positions : [],
-          positionsCaptured: prior.positionsSource === 'midas-visible-v1' && prior.positionsCaptured === true,
+          positionsCaptured: keepsPositions,
           positionsSource: prior.positionsSource === 'midas-visible-v1' ? prior.positionsSource : null,
           stockCapturedAt: prior.stockCapturedAt || null,
           stockScanFailedAt: capturedAt,
