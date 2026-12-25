@@ -586,6 +586,31 @@ function renderStacked(container, cfg) {
 /* ------------------------------------------------------------ dağılım grafiği */
 
 /**
+ * Nokta adlarının yeri: her ad noktasının sağ üstüne yazılır; başka bir adın üstüne binecek ya da `right`ı aşacaksa
+ * soluna, sonra altına ve üstüne kayar. points: [{ x, y, text }] → [{ x, y, anchor }], y yazının taban çizgisidir.
+ */
+export function placeNames(points, { right, top, bottom, charWidth = 8.6, line = 14 }) {
+  const taken = [];
+  return points.map(({ x, y, text }) => {
+    const width = text.length * charWidth;
+    const spots = [];
+    // Önce noktanın hemen üstü ve altı, sonra birer satır uzağı.
+    for (const dy of points.flatMap((_, row) => [-7 - row * line, 16 + row * line, -7 - (row + 0.5) * line, 16 + (row + 0.5) * line])) {
+      for (const side of [1, -1]) {
+        const left = side > 0 ? x + 9 : x - 9 - width;
+        spots.push({ x: x + side * 9, y: y + dy, anchor: side > 0 ? 'start' : 'end', left, right: left + width });
+      }
+    }
+    const inside = spots.filter((spot) => spot.left >= 0 && spot.right <= right && spot.y - line + 3 >= top && spot.y <= bottom);
+    const free = inside.find((spot) => !taken.some((other) => spot.left < other.right && other.left < spot.right
+      && Math.abs(spot.y - other.y) < line));
+    const spot = free || inside[0] || spots[0];
+    taken.push(spot);
+    return { x: spot.x, y: spot.y, anchor: spot.anchor };
+  });
+}
+
+/**
  * Risk-getiri dağılımı: x oynaklık, y getiri.
  * @param {object} cfg points:[{x,y,label,highlight}], xLabel, yLabel
  */
@@ -684,14 +709,15 @@ function renderScatter(container, cfg) {
     c.append(t);
     if (onPick) c.addEventListener('click', () => onPick(p));
     svg.append(c);
-
-    if (p.highlight) {
-      const et = svgEl('text', { x: X(p.x) + 9, y: Y(p.y) - 7, fill: 'var(--text)',
-        'font-size': 12, 'font-weight': 650 });
-      et.textContent = p.label;
-      svg.append(et);
-    }
   }
+  // Adlar en üstte ve birbirinden ayrı: aynı yerdeki fonların (para piyasası) adları üst üste binmez.
+  const named = plottedPoints.filter((p) => p.highlight);
+  placeNames(named.map((p) => ({ x: X(p.x), y: Y(p.y), text: p.label })), { right: width, top: 0, bottom: pad.top + plotH })
+    .forEach((spot, k) => {
+      const et = svgEl('text', { x: spot.x, y: spot.y, 'text-anchor': spot.anchor, fill: 'var(--text)', 'font-size': 12, 'font-weight': 650 });
+      et.textContent = named[k].label;
+      svg.append(et);
+    });
   container.append(svg);
   if (hiddenBelowCount || hiddenAboveCount || clippedCount) container.append(h('p', { class: 'dim', style: 'margin:4px 0 0;font-size:.75rem' },
     [hiddenBelowCount ? `%${yMinLimit} altındaki ${hiddenBelowCount} fon gösterilmiyor` : '',

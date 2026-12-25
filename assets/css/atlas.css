@@ -305,6 +305,7 @@ html[data-palette="atlas"] .at-pair .kpi { padding: 0 0 8px; border: 0; border-b
 .at-ledger :is(th, td):is(:nth-child(2), :nth-child(4)) { text-align: left; }
 .at-ledger .table-wrap td.name { max-width: 260px; white-space: normal; }
 .at-ledger .asset-logo { flex-basis: 25px; width: 25px; height: 25px; }
+.at-ledger .asset-logo-text { font-size: .625rem; letter-spacing: 0; }
 .at-ledger .asset-cell { gap: 8px; }
 .at-funds :is(th, td) { padding-inline: 9px; }
 .at-funds :is(th, td):first-child { width: 34px; }
@@ -335,6 +336,11 @@ html[data-palette="atlas"] .at-status h2 { margin: 20px 0 4px; font: 640 1.75rem
 /* ----------------------------------------------------------------- dar ekranlar */
 
 @media (max-width: 1200px) {
+  /* Yarım kartta satırlar haritanın altına taşmasın: kâr/zarar adın altına iner. */
+  .at-fold .class-row { grid-template-columns: 12px minmax(0, 1fr) auto; row-gap: 4px; }
+  .at-fold .class-value { display: none; }
+  .at-fold .class-row .pl-badges { grid-column: 2 / -1; }
+  .at-fold .pl-badge { flex-wrap: wrap; row-gap: 0; max-width: 100%; border-radius: 12px; white-space: normal; }
   .at-wealth { gap: 4%; padding: 28px; }
   .at-gain { display: grid; gap: 14px; }
   .at-gain b { margin-top: 3px; font-size: 1.125rem; }
@@ -401,7 +407,6 @@ html[data-palette="atlas"] .at-status h2 { margin: 20px 0 4px; font: 640 1.75rem
   .at-cell:nth-child(even) { border-right: 0; }
   .at-cell span, .at-cell small { font-size: .75rem; }
   .at-cell b { font-size: clamp(1rem, 4.7vw, 1.3125rem); }
-  .at-fold .pl-badge { flex-wrap: wrap; white-space: normal; }
   .at-measures .kpi:first-child { grid-column: span 2; }
   html[data-palette="atlas"] .at-measures .kpi { padding: 0 12px; }
   .at-details { padding: 16px; }

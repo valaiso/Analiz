@@ -34,6 +34,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Yedek | `store.js` (`exportJSON`, `importJSON`; birleştirmede eksikleri `midas-merge.js` → `absentTrades` bulur), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
 | Kıyaslama grafiği | `views/kiyaslama.js` (`pressBench`: dokunulan kıyas renklenir, `rankRates`: liste sırası), `charts.js` → `endLabels` (adlar çizginin ucunda). Çizginin ucundaki getiri listedekiyle aynı çıkmalı. "Aynı Parayı Başka Yere Koysaydım" `insights.js` → `sameMoney`: işlemlerden değil, günlük değer ve para giriş/çıkışından |
+| Alan haritası, sınıf çubuğu, ay ay dağılım | `views/allocation-charts.js` (`treemapLayout`: kutuların yeri, `fitCell`: yazı sığmıyorsa çıkar) |
 | Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
 | Sayfa yeniden çizilince kalan seçimler | `screen-memory.js` (`remember`, `rememberOpen`) |
 | Grafik, tema, tatil | `charts.js` (kendi SVG kodu), `theme.js` (`THEMES`: Grafit, Atlas, Atlas Gece, Atlas Grafit), `holidays.js` |
@@ -104,6 +105,9 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
   Her sayfa tam bir A4'tür ve baskıda taşanı gizler: içerik değişince altbilgiye kalan boşluğu `pageGap` ile ölç, varlığı çok bir hesapla da dene.
 - **Ay sonu fotoğrafı ayın son günü değildir**, son Midas okumasının günüdür. Ay içi getiri ve katkı ondan değil, değer köprüsünün günlerinden
   hesaplanır (`month-movers.js`): katkıların toplamı raporun "Piyasa etkisi"ne eşit çıkmalı. Rapor emirleri hesaptaki kopyadan (`tradeRecords`) okur.
+- **Yeri hesapla verilen kutuya (alan haritası) CSS'te iç boşluk, kenarlık ya da en küçük genişlik verilmez**; verilirse ince kutu şişip komşusunun
+  üstüne biner. Yazının sığıp sığmadığı tahmin edilmez, ölçülür (iPhone'un yazı tipi başkadır). Görünüm değişince 360 ve 390 piksel genişlikte,
+  çok küçük varlığı olan bir hesapla da dene (`tests/yerlesim.test.js`).
 - Form doluyken arka plan çizimi ertelenir (`form-guard.js`); bunu atlayan yeni bir yenileme yazma.
 - Fiyat yenilenince sayfa baştan çizilir. Yeni bir seçim (kutu, sıralama, sayfa numarası, açılır bölüm) görünümün içinde `let` ile tutulursa
   her dakika silinir; `screen-memory.js` ile saklanır, kullanıcı sayfa değiştirince unutulur.

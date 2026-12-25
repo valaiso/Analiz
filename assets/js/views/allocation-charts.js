@@ -78,6 +78,45 @@ function squarify(items, x, y, w, hgt) {
   return out;
 }
 
+// Kutular arasındaki boşluk; çok ince kutuda daralır ki kutu ne kaybolsun ne komşusuna taşsın.
+const withGap = ({ item, x, y, w, h: hgt }, most) => {
+  const gap = Math.min(most, w / 6, hgt / 6);
+  return { item, x: x + gap, y: y + gap, w: w - 2 * gap, h: hgt - 2 * gap };
+};
+
+/**
+ * Alan haritasının yerleşimi: groups: [{ value, rows: [{ marketValueTRY }] }] → her sınıfın ve içindeki varlıkların kutusu.
+ * Kutular birbirinin üstüne binmez, çerçeveden taşmaz.
+ */
+export function treemapLayout(groups, width, height) {
+  return squarify(groups, 0, 0, width, height).map((place) => {
+    const labelH = place.h > 60 && place.w > 64 ? 18 : 0;
+    const inner = withGap(place, 1);
+    const cells = squarify(place.item.rows.map((row) => ({ row, value: row.marketValueTRY })),
+      inner.x, inner.y + labelH, inner.w, inner.h - labelH).map((cell) => {
+      const { item, ...box } = withGap(cell, 1);
+      return { row: item.row, ...box };
+    });
+    return { group: place.item, x: place.x, y: place.y, w: place.w, h: place.h, labelH, cells };
+  });
+}
+
+const isWide = (el) => el.scrollWidth > el.clientWidth;
+/** Adlardan yerine sığan ilkini yazar; hiçbiri sığmıyorsa false döner. */
+const fitText = (el, names) => names.some((text) => { el.textContent = text; return !isWide(el); });
+
+/**
+ * Kutunun yazısı sığıyor mu? Yazı tipi cihaza göre değiştiği için tahmin edilmez, ölçülür: sığan ilk ad yazılır,
+ * yüzde sığmıyorsa çıkar; hiçbir ad sığmıyorsa kutu boş kalır (dokununca bilgisi yine açılır).
+ */
+function fitCell(cell, names) {
+  const [name, change] = cell.children;
+  const tall = () => cell.scrollHeight > cell.clientHeight;
+  const found = fitText(name, names);
+  if (isWide(change) || tall()) change.remove();
+  if (!found || tall()) { cell.replaceChildren(); cell.classList.add('small'); }
+}
+
 /* Kırmızı · gri · yeşil ıraksak skala; tam doygunluk `limit` yüzdesinde. */
 const NEG = [214, 64, 74];
 const MID = [107, 118, 134];
@@ -130,45 +169,45 @@ export function treemapCard(rows, { portfolioTotal = null } = {}) {
   function draw() {
     const width = box.clientWidth;
     if (!width) return;
-    const height = Math.max(260, Math.min(460, Math.round(width * 0.52)));
+    // Dar ekranda harita kareye yakın çizilir: küçük varlıklar basılabilir kalır.
+    const height = width < 480 ? Math.round(Math.max(280, width)) : Math.max(280, Math.min(460, Math.round(width * 0.52)));
     box.style.height = `${height}px`;
     const limit = mode === 'daily' ? 1 : 20;
     const totalOf = (row) => row.totalPctNative ?? row.totalPct;
     const valueOf = (row) => (row.frozen ? null : mode === 'daily' ? row.dailyPct : totalOf(row));
-    const cells = [];
-    for (const g of squarify(groupList.map((group) => ({ ...group })), 0, 0, width, height)) {
-      const group = g.item;
-      const labelH = g.h > 60 && g.w > 90 ? 18 : 0;
-      cells.push(h('div', {
-        class: 'treemap-group',
-        style: `left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px`,
-      }, labelH ? h('span', { class: 'treemap-group-label' },
-        `${CLASS_LABELS[group.type] || group.type} · ${pct(group.value / total * 100, 1)}`) : null));
-      const inner = squarify(group.rows.map((row) => ({ ...row, value: row.marketValueTRY })),
-        g.x + 1, g.y + 1 + labelH, g.w - 2, g.h - 2 - labelH);
-      for (const n of inner) {
-        const row = n.item;
+    const nodes = [];
+    const labelled = [];
+    const titles = [];
+    for (const { group, x, y, w, h: hgt, labelH, cells } of treemapLayout(groupList, width, height)) {
+      const title = labelH ? h('span', { class: 'treemap-group-label' }) : null;
+      nodes.push(h('div', { class: 'treemap-group', style: `left:${x}px;top:${y}px;width:${w}px;height:${hgt}px` }, title));
+      const name = CLASS_LABELS[group.type] || group.type;
+      if (title) titles.push([title, [`${name} · ${pct(group.value / total * 100, 1)}`, name, '']]);
+      for (const { row, ...place } of cells) {
         const value = valueOf(row);
-        const big = n.w >= 58 && n.h >= 36;
+        const roomy = place.w >= 32 && place.h >= 22;
         const cell = h('div', {
-          class: `treemap-cell${big ? '' : ' small'}`,
-          style: `left:${n.x + 1}px;top:${n.y + 1}px;width:${Math.max(0, n.w - 2)}px;height:${Math.max(0, n.h - 2)}px;background:${plColor(value, limit)}`,
-        }, big ? h('b', {}, row.code) : null,
-        big && n.h >= 50 ? h('span', {}, row.frozen ? 'sabit' : isNum(value) ? pctSigned(value) : '—') : null);
+          class: `treemap-cell${roomy ? '' : ' small'}`,
+          style: `left:${place.x}px;top:${place.y}px;width:${place.w}px;height:${place.h}px;background:${plColor(value, limit)}`,
+        }, roomy ? [h('b', {}, row.code), h('span', {}, row.frozen ? 'sabit' : isNum(value) ? pctSigned(value) : '—')] : null);
+        // Tahvilin kodu uzundur (TRT…): sığmazsa türü yazılır.
+        if (roomy) labelled.push([cell, row.kind === 'BOND' ? [row.code, row.label, 'Tahvil'] : [row.code]]);
         hoverable(cell, () => [
           row.code,
           `${tl(row.marketValueTRY)} · portföyün ${pct(row.marketValueTRY / total * 100, 1)}`,
           row.frozen ? 'Temerrüt: fiyat sabit' : `Günlük ${isNum(row.dailyPct) ? pctSigned(row.dailyPct) : '—'} · Toplam ${isNum(totalOf(row)) ? pctSigned(totalOf(row)) : '—'}`,
         ]);
-        cells.push(cell);
+        nodes.push(cell);
       }
     }
-    box.replaceChildren(...cells);
+    box.replaceChildren(...nodes);
+    for (const [cell, names] of labelled) fitCell(cell, names);
+    for (const [title, names] of titles) fitText(title, names);
     legend.replaceChildren(
       h('span', {}, `−%${limit} ve altı`),
       h('i', { class: 'treemap-scale', style: `background:linear-gradient(90deg, ${plColor(-limit, limit)}, ${plColor(0, limit)}, ${plColor(limit, limit)})` }),
       h('span', {}, `+%${limit} ve üstü`),
-      h('span', { class: 'dim' }, ' · kutu büyüklüğü = değer'));
+      h('span', { class: 'dim' }, 'Kutu büyüklüğü = değer'));
   }
 
   const card = h('div', { class: 'stack', style: 'gap:10px' },
@@ -177,6 +216,7 @@ export function treemapCard(rows, { portfolioTotal = null } = {}) {
   // Kutu genişliği belli olunca ve her boyut değişiminde yeniden çizilir.
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => draw()).observe(box);
   requestAnimationFrame(draw);
+  document.fonts?.ready.then(draw); // yazılar ölçülerek sığdırılır: yazı tipi sonradan gelirse yeniden ölçülür
   return card;
 }
 

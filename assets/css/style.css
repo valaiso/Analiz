@@ -140,7 +140,7 @@ select:focus, .input:focus, input:focus { border-color: var(--accent); box-shado
 .grid > *, .stack > * { min-width: 0; }
 .card { min-width: 0; }
 .grid-kpi { grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); }
-.grid-2 { grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+.grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); }
 .grid-3 { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .stack { display: grid; gap: 16px; }
 
@@ -421,7 +421,11 @@ button.bench-item:hover { color: var(--accent); }
   .kpi-value { font-size: 1.25rem; }
   th, td { padding: 8px 8px; }
   .donut-wrap .chart { max-width: 100%; }
+  .seg button { padding-inline: clamp(5px, 2vw, 11px); }
 }
+/* Sekme adları dar ekranda birbirine değmesin: genişlik ada göre paylaşılır. */
+@media (max-width: 480px) { .tab { flex: 1 1 auto; } }
+@media (max-width: 345px) { .quote-time { display: none; } }
 
 /* ----------------------------------------------------- kurumsal bant (TEFAS Quant) */
 
@@ -540,7 +544,8 @@ button.bench-item:hover { color: var(--accent); }
 
 @media (max-width: 640px) {
   .sec-head { padding: 12px 13px; flex-wrap: wrap; }
-  .sec-figure { flex-basis: 100%; justify-items: start; text-align: left; padding-left: 46px; }
+  /* Tutar alt satıra iner; açma oku başlık satırının sağında kalır, tek başına bir satır kaplamaz. */
+  .sec-figure { order: 1; flex-basis: 100%; justify-items: start; text-align: left; padding-left: 46px; }
   .sec-body { padding: 12px 13px 14px; }
 }
 
@@ -659,19 +664,25 @@ button.bench-item:hover { color: var(--accent); }
 .type-dist .dist-item em { font-style: normal; color: var(--text-dim); font-size: .75rem; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
   .pl-badges { display: flex; margin-top: 4px; }
+  /* Uzun rozet karttan taşmaz, ikinci satıra iner. */
+  .pl-badge { flex-wrap: wrap; row-gap: 0; max-width: 100%; border-radius: 12px; white-space: normal; }
   .type-dist .dist-legend { grid-template-columns: 1fr; gap: 6px; }
   .type-dist .dist-item em { display: none; }
 }
 
 /* Alan haritası */
-.treemap { position: relative; width: 100%; min-height: 260px; border-radius: 10px; overflow: hidden; background: var(--surface); }
+.treemap { position: relative; width: 100%; min-height: 260px; border-radius: 4px; overflow: hidden; background: var(--surface); }
 .treemap-group { position: absolute; box-sizing: border-box; }
 .treemap-group-label { position: absolute; left: 6px; top: 1px; font-size: .75rem; font-weight: 800; letter-spacing: .05em;
   text-transform: uppercase; color: var(--text-dim); white-space: nowrap; overflow: hidden; max-width: calc(100% - 12px); }
-.treemap-cell { position: absolute; box-sizing: border-box; border-radius: 4px; color: #fff; padding: 6px 7px; overflow: hidden;
+.treemap-cell { position: absolute; box-sizing: border-box; border-radius: 4px; color: #fff; overflow: hidden;
   display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; cursor: default; transition: filter .12s; }
+/* İç boşluk yalnızca yazılı kutuda: ince kutuda boşluk, kutuyu gerçek genişliğinin üstüne şişirip komşusuna bindirir. */
+.treemap-cell:not(.small) { padding: 5px 6px; }
+.treemap-cell.small { border-radius: 2px; }
 .treemap-cell:hover { filter: brightness(1.12); }
 .treemap-cell b { font-family: var(--mono); font-size: .8125rem; line-height: 1.1; }
+.treemap-cell span { white-space: nowrap; }
 .treemap-cell span { font-size: .75rem; font-variant-numeric: tabular-nums; opacity: .95; }
 .treemap-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .treemap-legend { display: flex; align-items: center; gap: 8px; font-size: .75rem; color: var(--text-dim); flex-wrap: wrap; }
@@ -707,7 +718,9 @@ button.bench-item:hover { color: var(--accent); }
 
 /* Varlık sınıfları tek çubuk (TEFAS Quant model sepeti çubuğu) */
 .class-bar { display: flex; height: 30px; border-radius: 8px; overflow: hidden; gap: 2px; }
-.class-bar span { display: flex; align-items: center; justify-content: center; min-width: 4px; background: var(--cls); color: #fff;
+/* Sığmayan ad ortasından kesilmez: boş ::before ilk satırda kalır, ad alt satıra düşüp gizlenir (altındaki listede yazar). */
+.class-bar span::before { content: ""; width: 0; height: 100%; }
+.class-bar span { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; min-width: 4px; background: var(--cls); color: #fff;
   font-size: .75rem; font-weight: 700; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
 .class-bar span:hover { filter: brightness(1.12); }
 .class-rows { display: grid; gap: 6px; }
