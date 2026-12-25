@@ -97,14 +97,26 @@ export function addSiteMarketMetrics(positions) {
   const ledger = sinceStartLedger()?.positions || {};
   return rows.map((row) => {
     const b = base.rows?.[row.code];
-    if (!b || row.frozen || !Number.isFinite(row.totalPLTRY) || !Number.isFinite(row.marketValueTRY) || !(row.units > 0)) return row;
+    if (row.frozen || !Number.isFinite(row.totalPLTRY) || !Number.isFinite(row.marketValueTRY) || !(row.units > 0)) return row;
     const entry = ledger[row.code];
+    const entryMatches = Boolean(entry) && Number.isFinite(entry.cost)
+      && Math.abs(entry.units - row.units) <= Math.max(1e-6, row.units * 1e-6);
     const usd = row.currency === 'USD';
+    if (!b) {
+      // Başlangıçtan sonra ilk kez alınan varlık: K/Z zaten alış maliyetinden. Dolar varlıkta TL kârı kur farkını
+      // da içermeli: maliyet, defterdeki alış günü kuruyla (dolar kârı bugünkü kurla çevrilirse kur farkı kaybolur).
+      // Kartın dolar tutarı ve yüzdesi değişmez.
+      if (!usd || !entryMatches || !(entry.cost > 0)) return row;
+      const totalPLTRY = Math.round((row.marketValueTRY - entry.cost) * 100) / 100 + 0;
+      return {
+        ...row, totalPLTRY, totalPct: totalPLTRY / entry.cost * 100, totalPctNative: row.totalPct, purchasePLTRY: row.totalPLTRY,
+      };
+    }
     // Başlangıç günü kuru: başlangıç değeri (TL) dolar varlıkta bununla dolara çevrilir.
     const startFx = usd ? currencyFxToTRY(row.code, 'USD', indexForDate(start)) : 1;
     let cost;
     let costNative = null;
-    if (entry && Number.isFinite(entry.cost) && Math.abs(entry.units - row.units) <= Math.max(1e-6, row.units * 1e-6)) {
+    if (entryMatches) {
       // Satış/alım sonrası: başlangıç değerinden yürüyen maliyet (satılan adetlerin kârı gerçekleşene geçti).
       cost = entry.cost;
       costNative = usd ? (Number.isFinite(entry.costNative) ? entry.costNative : null) : cost;

@@ -77,6 +77,37 @@ test('Satış/alım sonrası defterdeki dolar maliyeti kullanılır', () => {
   near(row.totalPLTRY, 3 * 97 * 51.4 - (2 * 100 * 50 + 102 * 51), 0.006);
 });
 
+// ETFB başlangıçta yoktu: 15 Aralık'ta (kur 51) 2 adet 200 $'dan alındı; bugün 198 $, kur 51,4.
+const later = (units, extra = {}) => ({
+  code: 'ETFB', units, price: 198, avgCost: 200, currency: 'USD', kind: 'US_ETF',
+  midasStockSnapshot: true, midasSnapshotCapturedAt: '2026-12-18T13:00:00.000Z', ...extra,
+});
+
+test('Başlangıçtan sonra ilk kez alınan dolar varlık: TL kârı kur farkını içerir, karttaki dolar kârı değişmez', () => {
+  store.syncSinceStartLedger({ positions: { ETFB: { units: 2, cost: 2 * 200 * 51, costNative: 400 } }, realized: [] });
+  const [row] = addSiteMarketMetrics([later(2)]);
+  near(row.totalPLTRY, 2 * 198 * 51.4 - 2 * 200 * 51, 0.006);
+  near(row.totalPct, row.totalPLTRY / (2 * 200 * 51) * 100, 1e-9);
+  near(row.totalPLNative, 2 * (198 - 200), 1e-9);
+  near(row.totalPctNative, -1, 1e-9);
+  // Stopaj ve gün başı maliyeti eski tabanla (Midas maliyeti, bugünkü kur) kalır.
+  near(row.purchasePLTRY, 2 * (198 - 200) * 51.4, 1e-6);
+  // Kart "3 Kasım'dan ort." değil, alış ortalamasını yazar.
+  assert.equal(row.totalSinceTrackingStart, undefined);
+});
+
+test('Sonradan alınan dolar varlıkta defter adetle uyuşmuyorsa ya da varlık TL ise hesap eskisi gibi kalır', () => {
+  // Emirler henüz okunmadı: 3 adet görünüyor, defterde 2 adet var.
+  const [unread] = addSiteMarketMetrics([later(3)]);
+  near(unread.totalPLTRY, 3 * (198 - 200) * 51.4, 1e-6);
+  assert.equal(unread.purchasePLTRY, undefined);
+  store.syncSinceStartLedger({ positions: { HSSY: { units: 10, cost: 1005, costNative: 1005 } }, realized: [] });
+  const [share] = addSiteMarketMetrics([later(10, { code: 'HSSY', price: 110, avgCost: 100, currency: 'TRY', kind: 'HISSE' })]);
+  near(share.totalPLTRY, 100, 1e-6);
+  const [noLedger] = addSiteMarketMetrics([later(2)]);
+  near(noLedger.totalPLTRY, 2 * (198 - 200) * 51.4, 1e-6);
+});
+
 test('Defter yeniden yazılınca taramadan önceki satışların kâr farkı son taramanın defterine işlenir', () => {
   const scan = '2026-12-18T13:00:00.000Z';
   const sale = (date, amount) => ({ date, code: 'ETFA', amount, unmatched: false });

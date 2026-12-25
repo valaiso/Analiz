@@ -429,12 +429,12 @@ function stalenessNotice() {
   if (!isWeekday || minutes < 10 * 60) return null;
   const holiday = holidayName(date);
   if (holiday) {
-    return h('div', { class: 'notice', style: 'margin-bottom:14px' },
+    return h('div', { class: 'notice no-print', style: 'margin-bottom:14px' },
       h('b', {}, `Bugün resmî tatil (${holiday}). `),
       `TEFAS tatillerde fiyat yayımlamaz; gösterilen değerler ${fmtDate(last)} kapanışına ait. `
       + 'İlk iş günü sabahı fiyatlar kendiliğinden güncellenir.');
   }
-  return h('div', { class: 'notice warn', style: 'margin-bottom:14px' },
+  return h('div', { class: 'notice warn no-print', style: 'margin-bottom:14px' },
     h('b', {}, 'Bugünün fiyatları henüz yansımadı. '),
     `Gösterilen değerler ${fmtDate(last)} kapanışına ait. `,
     'TEFAS resmî tatillerde fiyat yayımlamaz; tatil değilse otomatik güncelleme '
