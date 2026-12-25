@@ -1,7 +1,7 @@
 /* Fonlar: arama, risk-getiri haritası, karşılaştırma ve fon detayı. */
 
 import {
-  h, bigTL, pct, pctSigned, money, num, cls, isNum, colorAt, debounce, openModal, fmtDate, addDays, toast,
+  h, bigTL, pct, pctSigned, money, num, cls, isNum, colorAt, debounce, openModal, fmtDate, addDays, toast, priceStopped,
 } from '../util.js';
 import {
   DB, loadHistory, loadHistories, cachedHistory, priceAtIndex, lastIndex, indexForDate, ensureFullFunds,
@@ -541,7 +541,7 @@ export function renderFonlar(ctx) {
 
   const apply = () => {
     const q = state.query.toLocaleUpperCase('tr');
-    let rows = visibleFunds.filter((f) => {
+    const rows = visibleFunds.filter((f) => {
       if (state.onlyMine && mine.size && !mine.has(f.code)) return false;
       if (state.cat && f.cat !== state.cat) return false;
       if (state.kind && f.kind !== state.kind) return false;
@@ -549,14 +549,15 @@ export function renderFonlar(ctx) {
       return f.code.includes(q) || f.name.toLocaleUpperCase('tr').includes(q);
     });
     const total = rows.length;
-    rows = rows.slice(0, state.limit);
-    countLabel.textContent = `${total} fon eşleşti · ${rows.length} tanesi listeleniyor`;
+    const shown = Math.min(total, state.limit);
+    countLabel.textContent = `${total} fon eşleşti · ${shown} tanesi listeleniyor`;
 
     const table = sortableTable({
       initialSort: state.sort,
       onSort: (sort) => { state.sort = sort; },
       onRowClick: (row) => showFundDetail(row.code, ctx),
       rows,
+      limit: state.limit,
       columns: [
         {
           key: 'sec', label: '', sortable: false,
@@ -587,7 +588,7 @@ export function renderFonlar(ctx) {
             h('span', { class: 'code-chip' }, f.code),
             mine.has(f.code)
               ? h('span', { class: 'pill up', style: 'margin-left:6px' }, 'portföyümde') : null,
-            f.date !== DB.meta.lastDataDate
+            priceStopped(f.date, DB.meta.lastDataDate)
               ? h('span', {
                 class: 'pill', style: 'margin-left:6px', title: `Son fiyat ${f.date}`,
               }, 'kapanmış')
@@ -636,12 +637,12 @@ export function renderFonlar(ctx) {
       ],
     });
 
-    const more = total > rows.length
+    const more = total > shown
       ? h('div', { style: 'text-align:center;margin-top:12px' },
         h('button', {
           class: 'btn', type: 'button',
           onclick: () => { state.limit += PAGE_SIZE * 3; apply(); },
-        }, `Daha fazla göster (${total - rows.length} kaldı)`))
+        }, `Daha fazla göster (${total - shown} kaldı)`))
       : null;
 
     tableBox.replaceChildren(table.element, more || h('span'));

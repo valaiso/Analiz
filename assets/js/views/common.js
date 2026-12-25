@@ -185,8 +185,11 @@ export function fundPicker({ value = '', placeholder = 'Fon kodu veya adı', onP
   return { wrap, input, get: () => input.value.trim().toLocaleUpperCase('tr') };
 }
 
-/** Basit sıralanabilir tablo oluşturur. onSort: kullanıcı sıralamayı değiştirince { key, dir } ile çağrılır. */
-export function sortableTable({ columns, rows, initialSort, onSort, rowKey, onRowClick }) {
+/**
+ * Basit sıralanabilir tablo oluşturur. onSort: kullanıcı sıralamayı değiştirince { key, dir } ile çağrılır.
+ * limit: bütün satırlar sıralandıktan sonra gösterilecek satır sayısı (rows önceden kesilirse sıralama eksik kalır).
+ */
+export function sortableTable({ columns, rows, initialSort, onSort, rowKey, onRowClick, limit = Infinity }) {
   let sortKey = initialSort?.key ?? columns[0].key;
   let sortDir = initialSort?.dir ?? 'desc';
 
@@ -220,7 +223,7 @@ export function sortableTable({ columns, rows, initialSort, onSort, rowKey, onRo
       const sa = String(va ?? ''), sb = String(vb ?? '');
       return sortDir === 'asc' ? sa.localeCompare(sb, 'tr') : sb.localeCompare(sa, 'tr');
     });
-    tbody.replaceChildren(...sorted.map((row) => {
+    tbody.replaceChildren(...sorted.slice(0, limit).map((row) => {
       const tr = h('tr', {
         class: onRowClick ? 'row-link' : null,
         dataset: rowKey ? { key: rowKey(row) } : undefined,

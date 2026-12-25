@@ -78,6 +78,16 @@ export function addDays(iso, days) {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı? Fiyatlar gün içinde parça parça gelir; bir iki gün geciken fon
+ * kapanmış sayılmaz. Kapanan fonda son bilinen fiyat sonsuza kadar taşınır; kullanıcı donmuş bir değere
+ * baktığını bilmeli.
+ */
+export function priceStopped(lastPriceDate, lastDataDate) {
+  if (!lastPriceDate || !lastDataDate) return false;
+  return (new Date(lastDataDate) - new Date(lastPriceDate)) / 86400000 > 7;
+}
+
 /* ------------------------------------------------------------------ DOM */
 
 export const $ = (sel, root = document) => root.querySelector(sel);

@@ -310,3 +310,12 @@ test('Tasfiyedeki fonlar kayıtlardan bir kez çıkarılır; sunucunun eski kay�
   near(assert, store.valueHistory()['2026-11-19'], 706900 - 440805.2, 0.006);
   near(assert, store.valueHistory()['2026-12-03'], 266000, 0.006);
 });
+
+test('Fiyatı bir iki gün geciken fon kapanmış sayılmaz; bir haftadan uzun süredir gelmeyen sayılır', async () => {
+  const { priceStopped } = await import('../assets/js/util.js');
+  const last = '2030-12-25';
+  for (const date of ['2030-12-25', '2030-12-24', '2030-12-20', '2030-12-18']) assert.equal(priceStopped(date, last), false, date);
+  for (const date of ['2030-12-17', '2030-09-16', '2028-11-29']) assert.equal(priceStopped(date, last), true, date);
+  assert.equal(priceStopped(null, last), false);
+  assert.equal(priceStopped('2030-12-01', undefined), false);
+});

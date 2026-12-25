@@ -1,6 +1,6 @@
 /* Panel: portföyün özeti - toplam değer, günlük ve toplam kazanç, pozisyonlar. */
 
-import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate } from '../util.js';
+import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, fmtDate, priceStopped } from '../util.js';
 import { DB, cachedHistory, exactPriceAtIndex, tradePriceFits } from '../data.js';
 import { cashflowCalendar, realReturn } from '../insights.js';
 import { runDataChecks } from '../verify.js';
@@ -30,18 +30,7 @@ import { checkScanCashflow, pendingCashflowNotice, usdRateOn } from './panel-cas
 import { estimateStopaj, stopajCard, goalTaxRate } from './panel-stopaj.js';
 import { portfolioHistory, portfolioFlows, bondsValueToday, bondPositionRows, bondSnapshotRow, bondBookSchedule, bondTaxReminderDue, BOND_TAX_DECISION_UNTIL } from '../bonds.js';
 
-/**
- * Fon TEFAS'ta fiyat yayımlamayı bırakmış mı?
- * Kapanan fonlarda son bilinen fiyat sonsuza kadar taşınır; kullanıcı donmuş
- * bir değere baktığını bilmeli.
- */
-const DURMUS_GUN_ESIGI = 7;
-
-function fiyatiDurmus(holding) {
-  if (!holding.lastPriceDate || !DB.meta.lastDataDate) return false;
-  const fark = (new Date(DB.meta.lastDataDate) - new Date(holding.lastPriceDate)) / 86400000;
-  return fark > DURMUS_GUN_ESIGI;
-}
+const fiyatiDurmus = (holding) => priceStopped(holding.lastPriceDate, DB.meta.lastDataDate);
 
 function signedCurrency(value, currency = 'TRY') {
   if (!isNum(value)) return '—';

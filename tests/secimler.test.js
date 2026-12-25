@@ -1,5 +1,5 @@
 // Fiyatlar her dakika yenilenince sayfa baştan çizilir: seçimler kalmalı, sayfa değişince unutulmalı.
-// Onay pencerelerinde ✕, Esc ve dışına basmak Vazgeç'tir.
+// Onay pencerelerinde ✕, Esc ve dışına basmak Vazgeç'tir. Uzun tabloda sıralama bütün listeye uygulanır.
 import './setup.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +32,7 @@ Object.assign(document, {
 const press = (key) => { for (const fn of [...keys]) fn({ key }); };
 
 const { choiceDialog, confirmDialog, openModal } = await import('../assets/js/util.js');
-const { paginatedRows } = await import('../assets/js/views/common.js');
+const { paginatedRows, sortableTable } = await import('../assets/js/views/common.js');
 
 const ask = () => choiceDialog('Yedeği içe aktar', 'Nasıl?', [{ key: 'merge', label: 'Birleştir' }, { key: 'replace', label: 'Üzerine yaz' }]);
 
@@ -102,4 +102,26 @@ test('İşlem geçmişi: açık sayfa yeniden çizimde korunur; kayıt azalınca
   assert.match(draw(12).textContent, /^10,11.*Sayfa 2 \/ 2/);
   assert.match(draw(0).textContent, /0 işlem$/);
   assert.equal(memory.page, 0);
+});
+
+test('Uzun tablo: önce bütün satırlar sıralanır, sonra ilk N tanesi gösterilir', () => {
+  const rows = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE'].map((code, i) => ({ code, gain: [1, 5, null, 9, 3][i] }));
+  let sort = null;
+  const draw = (initialSort) => sortableTable({
+    rows, limit: 2, initialSort, onSort: (next) => { sort = next; },
+    columns: [{ key: 'code', label: 'Kod', defaultDir: 'asc' }, { key: 'gain', label: 'Getiri' }],
+  }).element;
+  const codes = (table) => table.all().filter((x) => x.tag === 'td').map((x) => x.textContent).filter((x) => /^[A-Z]{3}$/.test(x));
+  const press = (table, label) => table.all().find((x) => x.tag === 'th' && x.textContent.startsWith(label)).click();
+  const table = draw({ key: 'gain', dir: 'desc' });
+  assert.deepEqual(codes(table), ['DDD', 'BBB']);
+  press(table, 'Getiri');
+  assert.deepEqual(codes(table), ['AAA', 'EEE']);
+  assert.deepEqual(sort, { key: 'gain', dir: 'asc' });
+  press(table, 'Kod');
+  assert.deepEqual(codes(table), ['AAA', 'BBB']);
+  press(table, 'Kod');
+  assert.deepEqual(codes(table), ['EEE', 'DDD']);
+  // Yeniden çizilen tablo aynı sıralamayla gelir.
+  assert.deepEqual(codes(draw(sort)), ['EEE', 'DDD']);
 });
