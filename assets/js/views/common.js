@@ -185,8 +185,8 @@ export function fundPicker({ value = '', placeholder = 'Fon kodu veya adı', onP
   return { wrap, input, get: () => input.value.trim().toLocaleUpperCase('tr') };
 }
 
-/** Basit sıralanabilir tablo oluşturur. */
-export function sortableTable({ columns, rows, initialSort, rowKey, onRowClick }) {
+/** Basit sıralanabilir tablo oluşturur. onSort: kullanıcı sıralamayı değiştirince { key, dir } ile çağrılır. */
+export function sortableTable({ columns, rows, initialSort, onSort, rowKey, onRowClick }) {
   let sortKey = initialSort?.key ?? columns[0].key;
   let sortDir = initialSort?.dir ?? 'desc';
 
@@ -203,6 +203,7 @@ export function sortableTable({ columns, rows, initialSort, rowKey, onRowClick }
       onclick: c.sortable === false ? null : () => {
         if (sortKey === c.key) sortDir = sortDir === 'asc' ? 'desc' : 'asc';
         else { sortKey = c.key; sortDir = c.defaultDir || 'desc'; }
+        onSort?.({ key: sortKey, dir: sortDir });
         renderHead(); renderBody();
       },
     }, c.label + (sortKey === c.key ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '')))));
@@ -243,14 +244,17 @@ export function sortableTable({ columns, rows, initialSort, rowKey, onRowClick }
   return { element: h('div', { class: 'table-wrap' }, table), refresh: renderBody };
 }
 
-/** Sayfalı tablo: sayfa başına 10 satır, altta aralık ve Önceki / Sonraki düğmeleri. */
-export function paginatedRows(items, renderTable, itemLabel = 'işlem') {
+/**
+ * Sayfalı tablo: sayfa başına 10 satır, altta aralık ve Önceki / Sonraki düğmeleri.
+ * memory: açık sayfa numarası burada tutulur; ekran yeniden çizilince korunması için remember() ile verilir.
+ */
+export function paginatedRows(items, renderTable, itemLabel = 'işlem', memory = { page: 0 }) {
   const pageSize = 10;
   const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
-  let page = 0;
   const content = h('div', { class: 'stack', style: 'gap:10px' });
   const render = () => {
-    page = Math.max(0, Math.min(page, pageCount - 1));
+    const page = Math.max(0, Math.min(memory.page, pageCount - 1));
+    memory.page = page;
     const start = page * pageSize;
     const visible = items.slice(start, start + pageSize);
     const range = items.length ? `${start + 1}–${start + visible.length} / ${items.length} ${itemLabel}` : `0 ${itemLabel}`;
@@ -259,12 +263,12 @@ export function paginatedRows(items, renderTable, itemLabel = 'işlem') {
       pageCount > 1 ? h('div', { class: 'pagination-controls' },
         h('button', {
           class: 'btn btn-sm', type: 'button', disabled: page === 0,
-          'aria-label': 'Önceki sayfa', onclick: () => { page -= 1; render(); },
+          'aria-label': 'Önceki sayfa', onclick: () => { memory.page -= 1; render(); },
         }, '‹ Önceki'),
         h('span', { class: 'dim', 'aria-live': 'polite' }, `Sayfa ${page + 1} / ${pageCount}`),
         h('button', {
           class: 'btn btn-sm', type: 'button', disabled: page >= pageCount - 1,
-          'aria-label': 'Sonraki sayfa', onclick: () => { page += 1; render(); },
+          'aria-label': 'Sonraki sayfa', onclick: () => { memory.page += 1; render(); },
         }, 'Sonraki ›')) : null);
     content.replaceChildren(renderTable(visible), controls);
   };

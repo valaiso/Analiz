@@ -11,6 +11,7 @@ import { isAtlas } from '../theme.js';
 import { lastDataChecks } from '../verify.js';
 import { usdRateOn } from './panel-cashflow.js';
 import { todayInIstanbul } from './panel-sections.js';
+import { rememberOpen } from '../screen-memory.js';
 import { icon } from './atlas-icons.js';
 
 /** Görünümlerdeki bölüm başlıkları. Biri değişirse tests/atlas.test.js uyarır. */
@@ -275,7 +276,7 @@ function risk(node) {
   if (!input) { head(node, 'Risk analizi'); return; }
   head(node, 'Risk analizi', button(`Risksiz getiri · %${input.value.replace('.', ',')}`, 'settings', () => { goTo(form); input.focus({ preventScroll: true }); }));
   measures.className = 'at-band at-measures';
-  const hints = h('details', { class: 'at-hints' }, h('summary', {}, 'Ölçülerin açıklamaları'));
+  const hints = rememberOpen(h('details', { class: 'at-hints' }, h('summary', {}, 'Ölçülerin açıklamaları')), 'olcu-aciklamalari');
   for (const hint of measures.querySelectorAll('.kpi-hint')) {
     hints.append(h('p', {}, h('b', {}, hint.parentElement.querySelector('.kpi-label').textContent), ` · ${hint.textContent}`));
     hint.remove();

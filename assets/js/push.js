@@ -14,6 +14,13 @@ export const isStandaloneApp = () => window.matchMedia?.('(display-mode: standal
 
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 
+/** Reddedilmiş bildirim izninin nereden açılacağı (cihaza göre). */
+export function permissionPath() {
+  if (isIOS()) return 'iPhone Ayarlar → Bildirimler → Analiz';
+  if (/Android/i.test(navigator.userAgent)) return 'telefonda Ayarlar → Uygulamalar → Analiz (yoksa tarayıcın) → Bildirimler';
+  return 'adres çubuğunun solundaki simge → bu sitenin izinleri → Bildirimler → İzin ver';
+}
+
 function keyToBytes(base64url) {
   const padded = `${base64url}${'='.repeat((4 - base64url.length % 4) % 4)}`.replace(/-/g, '+').replace(/_/g, '/');
   return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
@@ -133,7 +140,7 @@ export function initPushButton(btn, toast) {
       toast({
         'needs-home-screen': 'Bildirim için Analiz’i ana ekrandaki simgeden aç (Ayarlar’da adımlar var).',
         unsupported: 'Bu cihaz bildirimleri desteklemiyor (iPhone’da iOS 16.4 veya üstü gerekir).',
-        denied: 'Bildirim izni kapalı: iPhone Ayarlar → Bildirimler → Analiz.',
+        denied: `Bildirim izni kapalı: ${permissionPath()}.`,
       }[status]);
       location.hash = 'ayarlar';
       return;

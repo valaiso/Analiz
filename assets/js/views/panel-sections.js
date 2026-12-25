@@ -7,6 +7,7 @@ import { lineChart, barChart } from '../charts.js';
 import { sliceLastDays } from '../portfolio.js';
 import { transactions, valueHistory, setPortfolioValue, removePortfolioValue, trackingStart, removeTransaction, bonds } from '../store.js';
 import { toneCard, rangeSelector, RANGES } from './common.js';
+import { rememberOpen } from '../screen-memory.js';
 import { portfolioHistory, portfolioFlows, bondValueTRY, bondYield, bondCashflows } from '../bonds.js';
 
 // Portföy grafiğinin seçimleri: site dakikada bir yeniden çizilince başa dönmesin.
@@ -316,9 +317,9 @@ export function oversoldNotice({ analysis, ctx }) {
     h('div', {}, `Dikkat: ${oversold.map((x) => x.code).join(', ')} satış adetleri kayıtlı alışları aşıyor. `
       + 'Eşleşmeyen fazla adetlerin kâr/zararı hesaplanmadı. Hatalı satışı ya da eksik alışı aşağıdan kontrol et; '
       + 'yanlış kaydı Sil ile kaldırabilirsin. Midas pozisyonların ve toplam değer bu kayıtlardan etkilenmez.'),
-    ...oversold.map((holding) => h('details', { style: 'margin-top:8px' },
+    ...oversold.map((holding) => rememberOpen(h('details', { style: 'margin-top:8px' },
       h('summary', { style: 'cursor:pointer;font-weight:600' }, `${holding.code} işlemleri`),
-      tradeTable(holding.code))));
+      tradeTable(holding.code)), `fazla-satis-${holding.code}`)));
 }
 
 /** Bankadan alınan tahvil/eurobond kartı (yoksa null): değeri iki ödeme arasında sabit; kâr kupon ve vade günü yazılır (bonds.js). */

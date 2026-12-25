@@ -11,6 +11,7 @@ import {
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
 import { holidayName } from './holidays.js';
 import { createFormGuard } from './form-guard.js';
+import { forgetScreens } from './screen-memory.js';
 import { lastDataChecks } from './verify.js';
 import { syncPushSubscription, initPushButton } from './push.js';
 import { needsIntradayQuote } from './asset-groups.js';
@@ -579,6 +580,7 @@ function setActiveTab(view) {
 
 function navigate(view, opts = {}) {
   if (!VIEWS[view]) view = 'panel';
+  forgetScreens(); // kullanıcı sayfayı kendisi açtı: ilk hâliyle açılır
   currentView = view;
   prefillCode = opts.code || null;
   if (location.hash.slice(1) !== view) history.replaceState(null, '', `#${view}`);

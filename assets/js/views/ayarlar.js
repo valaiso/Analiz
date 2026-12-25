@@ -1,7 +1,7 @@
 /* Ayarlar: hesap, bildirim, tema, yedekleme ve veri durumu. */
 
 import {
-  h, toast, confirmDialog, downloadText, fmtDate, isNum, openModal,
+  h, toast, confirmDialog, choiceDialog, downloadText, fmtDate, isNum, openModal,
 } from '../util.js';
 import { DB } from '../data.js';
 import {
@@ -11,7 +11,7 @@ import {
 import { sectionCard, toneCard } from './common.js';
 import { THEMES, currentTheme, blueMode, applyTheme, isAtlas } from '../theme.js';
 import { lastDataChecks } from '../verify.js';
-import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, syncPushSubscription, registeredDeviceCount } from '../push.js';
+import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, permissionPath, syncPushSubscription, registeredDeviceCount } from '../push.js';
 import { BOND_TAX_DECISION_UNTIL, bondTaxReminderDue, portfolioHistory, bondValueNative } from '../bonds.js';
 import { exportTables, toCsv, EXPORT_CHOICES } from '../export-csv.js';
 import { supabase } from '../supabase-client.js';
@@ -307,9 +307,9 @@ export function renderAyarlar(ctx) {
       'needs-home-screen': 'Site şu an Safari sayfası olarak açık; iPhone bildirime yalnızca ana ekran uygulamasında izin verir. '
         + 'Ana ekrandaki Analiz simgesini sil → Safari’de siteyi aç → Paylaş → Ana Ekrana Ekle → “Web Uygulaması olarak aç” açık olsun → Ekle. Sonra yeni simgeden aç.',
       unsupported: 'Bu cihaz bildirimleri desteklemiyor. iPhone’da iOS 16.4 veya üstü gerekir (Ayarlar → Genel → Yazılım Güncelleme).',
-      denied: 'Bildirim izni reddedilmiş. iPhone Ayarlar → Bildirimler → Analiz’den izni aç.',
+      denied: `Bildirim izni reddedilmiş. İzni şuradan aç: ${permissionPath()}.`,
       on: 'Açık · her işlem günü (Pzt–Cum) 18:00’de “Portföy bugün 🟢 +%… / 🔴 −%…” bildirimi gelir.',
-      off: 'Kapalı · aç dersen telefon izin ister.',
+      off: 'Kapalı · açınca izin sorulur.',
     }[status];
     if (status === 'off') pushButtons.append(button('Bildirimleri aç', true, async () => {
       await enablePush();
@@ -365,18 +365,20 @@ export function renderAyarlar(ctx) {
     const file = fileInput.files?.[0];
     if (!file) return;
     const text = await file.text();
-    const mode = await confirmDialog('Yedeği içe aktar',
-      'Mevcut verinin üzerine yazılsın mı? "Onayla" üzerine yazar, "Vazgeç" mevcut verinin '
-      + 'üstüne ekler (birleştirir).',
-      { okLabel: 'Üzerine yaz' });
+    fileInput.value = ''; // vazgeçilirse aynı dosya yeniden seçilebilsin
+    const mode = await choiceDialog('Yedeği içe aktar',
+      '“Üzerine yaz”: şu anki kayıtların yerine yedektekiler geçer. “Birleştir”: yedekteki alım '
+      + 'satımlardan sende olmayanlar eklenir; nakit, temettü ve tahvil kayıtların değişmez.',
+      [{ key: 'merge', label: 'Birleştir' }, { key: 'replace', label: 'Üzerine yaz', tone: 'primary' }]);
+    if (!mode) return;
     try {
-      const count = importJSON(text, mode ? 'replace' : 'merge');
-      toast(`${count} işlem içe aktarıldı`);
+      const count = importJSON(text, mode);
+      toast(mode === 'replace' ? `Yedek geri yüklendi: ${count} işlem`
+        : count ? `${count} yeni işlem eklendi` : 'Yeni işlem yok; yedektekiler zaten kayıtlı');
       ctx.refresh();
     } catch (err) {
       toast(`İçe aktarılamadı: ${err.message}`);
     }
-    fileInput.value = '';
   });
 
   const gecenGun = daysSinceBackup();
@@ -448,7 +450,8 @@ export function renderAyarlar(ctx) {
         class: 'btn btn-danger', type: 'button',
         onclick: async () => {
           const ok = await confirmDialog('Her şeyi sil',
-            'Tüm profiller ve işlemler kalıcı olarak silinecek. Önce yedek almanı öneririm.',
+            'Bütün kayıtların (işlemler, nakit, temettü, tahvil, günlük değerler, son Midas taraması) bu hesaptan ve '
+            + 'bütün cihazlarından kalıcı olarak silinecek. Önce yedek almanı öneririm.',
             { danger: true, okLabel: 'Hepsini sil' });
           if (ok) { resetAll(); toast('Tüm veriler silindi'); ctx.refresh(); }
         },

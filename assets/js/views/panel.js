@@ -20,6 +20,7 @@ import {
 import { summarizeClasses } from '../account-summary.js';
 import { groupTiles, plBadge } from './tiles.js';
 import { sectionCard, toneCard, SECTION_TONES, emptyState, sortableTable } from './common.js';
+import { remember } from '../screen-memory.js';
 import { goalSection } from './goal.js';
 import {
   valueChartSection, cashflowMonthsCard, realizedCard, oversoldNotice, bondHoldingsCard, todayInIstanbul,
@@ -478,8 +479,10 @@ export function renderPanel(ctx) {
         ...groupTiles(group, { share, valuesOk: positionSnapshotConsistent })));
     }
   } else if (!hasMidasTotal && open.length) {
+    const saved = remember('panel-pozisyonlar', () => ({ sort: { key: 'value', dir: 'desc' } }));
     const table = sortableTable({
-      initialSort: { key: 'value', dir: 'desc' },
+      initialSort: saved.sort,
+      onSort: (sort) => { saved.sort = sort; },
       onRowClick: (row) => ctx.showFund(row.code),
       columns: [
         {

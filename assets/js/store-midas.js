@@ -177,6 +177,12 @@ export function createMidasSnapshot(store) {
     return true;
   }
 
+  /** Fotoğrafı bu tarayıcıdan siler ("Tüm Verileri Sil"); hesaptaki kopyası durumla birlikte silinir. */
+  function clearMidasSnapshot() {
+    midasSnapshot = null;
+    try { localStorage.removeItem(MIDAS_SNAPSHOT_KEY); } catch { /* bellekteki silindi */ }
+  }
+
   /** Store recent market quotes separately from the last Midas account snapshot. */
   function saveMidasLiveQuotes(quotes) {
     if (!midasSnapshot || !quotes || typeof quotes !== 'object') return false;
@@ -232,6 +238,6 @@ export function createMidasSnapshot(store) {
 
   return {
     getMidasAccountSnapshot, saveMidasAccountSnapshot, ensureMidasPositionsSynced, saveMidasLiveQuotes,
-    adoptCloudMidasSnapshot, adoptCloudLiveQuotes, dropStaleQuotes,
+    adoptCloudMidasSnapshot, adoptCloudLiveQuotes, dropStaleQuotes, clearMidasSnapshot,
   };
 }

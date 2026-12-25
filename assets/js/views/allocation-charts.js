@@ -4,6 +4,7 @@
 
 import { h, tl, pct, pctSigned, isNum } from '../util.js';
 import { assetType } from '../asset-groups.js';
+import { remember, rememberOpen } from '../screen-memory.js';
 
 /* --------------------------------------------------------------- yardımcılar */
 
@@ -98,7 +99,8 @@ export function treemapCard(rows, { portfolioTotal = null } = {}) {
   const items = rows.filter((row) => isNum(row.marketValueTRY) && row.marketValueTRY > 0);
   const boxesTotal = items.reduce((sum, row) => sum + row.marketValueTRY, 0);
   const total = portfolioTotal > 0 ? portfolioTotal : boxesTotal;
-  let mode = 'daily';
+  const saved = remember('alan-haritasi', () => ({ mode: 'daily' }));
+  let { mode } = saved;
   const box = h('div', { class: 'treemap', role: 'img', 'aria-label': 'Varlıkların değere göre alan haritası' });
   const legend = h('div', { class: 'treemap-legend' });
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Renk ölçüsü' });
@@ -106,6 +108,7 @@ export function treemapCard(rows, { portfolioTotal = null } = {}) {
     const button = h('button', { type: 'button', 'aria-pressed': String(key === mode) }, label);
     button.addEventListener('click', () => {
       mode = key;
+      saved.mode = key;
       buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(['daily', 'total'][i] === mode)));
       draw();
     });
@@ -225,14 +228,14 @@ export function monthlyAllocationCard(snapshots, currentMonth) {
       `İlk kayıt ${monthName(months[0])}. Her ay sonunda bir sütun eklenir; ağırlıkların kayması birkaç ay sonra belirginleşir.`)
     : null;
   // Erişilebilir tablo görünümü: renk dışında da okunabilsin.
-  const table = h('details', { class: 'stack-table' },
+  const table = rememberOpen(h('details', { class: 'stack-table' },
     h('summary', {}, 'Tablo olarak göster'),
     h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Ay'), used.map((key) => h('th', {}, CLASS_LABELS[key])))),
       h('tbody', {}, series.map((s) => h('tr', {}, h('td', {}, monthName(s.month)), used.map((key) => {
         const part = s.parts.find((p) => p.key === key);
         return h('td', {}, part && s.total > 0 ? pct(part.value / s.total * 100, 1) : '—');
-      })))))));
+      }))))))), 'ay-ay-tablo');
   return h('div', { class: 'stack', style: 'gap:12px' }, legend, columns, note, table);
 }
 

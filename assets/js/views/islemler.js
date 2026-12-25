@@ -12,6 +12,7 @@ import {
 import { currentMidasPositions } from '../asset-groups.js';
 import { assetLogo } from '../logos.js';
 import { isAtlas } from '../theme.js';
+import { remember } from '../screen-memory.js';
 import { fundPicker, tonedSection, paginatedRows } from './common.js';
 import { dividendSection, bondSection, cashSection } from './islemler-kayitlar.js';
 import { midasSection } from './islemler-midas.js';
@@ -212,6 +213,7 @@ export function renderIslemler(ctx) {
   const allList = transactions();
   const list = allList.filter((tx) => afterTrackingStart(tx.date));
   const hiddenBeforeStart = allList.length - list.length;
+  const historyPage = remember('islemler', () => ({ page: 0 }));
 
   root.append(midasSection(ctx));
 
@@ -223,7 +225,7 @@ export function renderIslemler(ctx) {
   /* --------------------------------------------------------------- ekleme formu */
 
   root.append(tonedSection('indigo', '+', 'Yeni İşlem', 'Varlık kodu ve tarihi seçince fiyat otomatik gelir',
-    transactionForm({ prefillCode: ctx.prefill, onDone: () => ctx.refresh() })));
+    transactionForm({ prefillCode: ctx.prefill, onDone: () => { historyPage.page = 0; ctx.refresh(); } })));
 
   /* ---------------------------------------------------------------- işlem listesi */
 
@@ -291,7 +293,7 @@ export function renderIslemler(ctx) {
         h('th', {}, 'Stopaj'),
         h('th', { style: 'text-align:right' }, ''))),
       h('tbody', {}, rows)));
-  });
+  }, 'işlem', historyPage);
 
   root.append(tonedSection('slate', '≡', 'İşlem Geçmişi',
     `${list.length} kayıt · sayfa başına 10 · en yeniden eskiye${hiddenBeforeStart ? ` · ${fmtDate(trackingStart())} öncesi ${hiddenBeforeStart} işlem gizli (yalnızca maliyet için saklanıyor)` : ''}`, historyTable));

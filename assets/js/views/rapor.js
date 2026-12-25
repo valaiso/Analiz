@@ -7,6 +7,7 @@ import { valueHistory, cashflows, dividends, monthlySnapshots, transactions, aft
 import { declarationYear, foreignSales, dividendSummary, couponSummary, limitsFor, US_DIVIDEND_TAX } from '../tax-report.js';
 import { buildMonthlyReport, reportMonths, monthLabel, FIRST_REPORT_MONTH } from '../report.js';
 import { tonedSection } from './common.js';
+import { rememberOpen } from '../screen-memory.js';
 import { portfolioHistory, portfolioFlows, snapshotsWithBonds } from '../bonds.js';
 
 const LINE_COLORS = {
@@ -314,7 +315,7 @@ function taxSection() {
           h('td', { style: 'text-align:left' }, label, note ? h('div', { class: 'dim', style: 'font-size:.75rem' }, note) : null),
           h('td', {}, amount),
           h('td', { style: 'text-align:left' }, state)))))),
-      sales.rows.length ? h('details', {},
+      sales.rows.length ? rememberOpen(h('details', {},
         h('summary', {}, `Satışların ayrıntısı (${sales.rows.length})`),
         h('div', { class: 'table-wrap' }, h('table', {},
           h('thead', {}, h('tr', {}, h('th', { style: 'text-align:left' }, 'Tarih'), h('th', { style: 'text-align:left' }, 'Kod'),
@@ -322,7 +323,7 @@ function taxSection() {
           h('tbody', {}, sales.rows.map((row) => h('tr', {},
             h('td', { style: 'text-align:left' }, fmtDate(row.date)), h('td', { style: 'text-align:left' }, h('span', { class: 'code-chip' }, row.code)),
             h('td', {}, fmtUnits(row.units)), h('td', {}, tl(row.proceeds)), h('td', {}, tl(row.cost)),
-            h('td', {}, row.indexed ? tl(row.indexedCost) : '—'), h('td', { class: row.gain >= 0 ? 'up' : 'down' }, tlSigned(row.gain)))))))) : null,
+            h('td', {}, row.indexed ? tl(row.indexedCost) : '—'), h('td', { class: row.gain >= 0 ? 'up' : 'down' }, tlSigned(row.gain)))))))), 'satis-ayrintisi') : null,
       ...[limits.year !== year ? `${year} beyan sınırları siteye henüz girilmedi; ${limits.year} sınırları kullanılıyor. `
         + 'Yeni tutarlar aralık sonunda Resmî Gazete’de yayımlanır; “beyan edilmez” sonucu değişebilir.' : '',
       ...sales.problems, coupons.missingRate ? 'Bazı kuponların kuru sitede yok; o kuponlar toplama girmedi' : '']

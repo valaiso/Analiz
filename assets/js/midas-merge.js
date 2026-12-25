@@ -163,6 +163,29 @@ export function withoutRepeats(scanTrades) {
   });
 }
 
+/**
+ * Yedekteki işlemlerden hesapta karşılığı olmayanlar: önce kimliği aynı olanlar, sonra içeriği (gün, kod, yön,
+ * adet, fiyat) aynı olanlar eşleşir; hesaptaki her kayıt en fazla bir yedek kaydının karşılığıdır. Böylece aynı
+ * yedek yeniden birleştirilince işlemler çift yazılmaz, iki özdeş işlemden biri eksikse o eklenir.
+ */
+export function absentTrades(backup, current) {
+  const known = new Set((current || []).map((t) => t.id).filter(Boolean));
+  const paired = new Set((backup || []).map((t) => t.id).filter((id) => known.has(id)));
+  const prices = new Map();
+  for (const t of current || []) {
+    if (paired.has(t.id)) continue;
+    prices.set(tradeKey(t), [...(prices.get(tradeKey(t)) || []), t.price]);
+  }
+  return (backup || []).filter((t) => {
+    if (paired.has(t.id)) return false;
+    const left = prices.get(tradeKey(t)) || [];
+    const index = left.findIndex((price) => samePrice(price, t.price));
+    if (index < 0) return true;
+    left.splice(index, 1);
+    return false;
+  });
+}
+
 /** list'te olup others'ta karşılığı olmayan işlemler (aynı anahtardan kaç tane varsa o kadarı aranır). */
 export function missingTrades(list, others) {
   const counts = new Map();

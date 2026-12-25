@@ -109,10 +109,19 @@ export function toast(message) {
   setTimeout(() => node.remove(), 2600);
 }
 
-/** Basit modal aç; kapatma fonksiyonu döner. */
-export function openModal(title, bodyNode, { wide = false } = {}) {
+/** Basit modal aç; kapatma fonksiyonu döner. onClose: nasıl kapanırsa kapansın (✕, Esc, dışına basma) bir kez çağrılır. */
+export function openModal(title, bodyNode, { wide = false, onClose = null } = {}) {
   const root = $('#modalRoot');
-  const close = () => { root.hidden = true; root.replaceChildren(); document.body.style.overflow = ''; };
+  let open = true;
+  const onEscape = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => {
+    if (!open) return;
+    open = false;
+    document.removeEventListener('keydown', onEscape);
+    // Yerine başka bir pencere açıldıysa o açık kalır.
+    if (modal.isConnected) { root.hidden = true; root.replaceChildren(); document.body.style.overflow = ''; }
+    onClose?.();
+  };
   const modal = h('div', { class: 'modal', style: wide ? 'width:min(1040px,100%)' : null },
     h('div', { class: 'modal-head' },
       h('h2', { text: title }),
@@ -122,28 +131,31 @@ export function openModal(title, bodyNode, { wide = false } = {}) {
   root.hidden = false;
   document.body.style.overflow = 'hidden';
   root.onclick = (e) => { if (e.target === root) close(); };
-  document.addEventListener('keydown', function esc(e) {
-    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); }
-  });
+  document.addEventListener('keydown', onEscape);
   return close;
 }
 
-/** Onay kutusu (Promise<boolean>). */
-export function confirmDialog(title, message, { danger = false, okLabel = 'Onayla' } = {}) {
+/**
+ * Seçenekli soru (Promise). choices: [{ key, label, tone: 'primary' | 'danger' | '' }]. Seçilenin key'i döner;
+ * Vazgeç, ✕, Esc ve pencerenin dışına basmak aynıdır: null döner, hiçbir şey yapılmamalıdır.
+ */
+export function choiceDialog(title, message, choices) {
   return new Promise((resolve) => {
-    let close;
-    const done = (v) => { close?.(); resolve(v); };
-    const body = h('div', { class: 'stack' },
+    let picked = null;
+    const close = openModal(title, h('div', { class: 'stack' },
       h('p', { class: 'dim', text: message }),
       h('div', { class: 'btn-row', style: 'justify-content:flex-end' },
-        h('button', { class: 'btn', type: 'button', onclick: () => done(false) }, 'Vazgeç'),
-        h('button', {
-          class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`, type: 'button',
-          onclick: () => done(true),
-        }, okLabel)));
-    close = openModal(title, body);
+        h('button', { class: 'btn', type: 'button', onclick: () => close() }, 'Vazgeç'),
+        choices.map(({ key, label, tone }) => h('button', {
+          class: `btn${tone ? ` btn-${tone}` : ''}`, type: 'button',
+          onclick: () => { picked = key; close(); },
+        }, label)))), { onClose: () => resolve(picked) });
   });
 }
+
+/** Onay kutusu (Promise<boolean>). */
+export const confirmDialog = async (title, message, { danger = false, okLabel = 'Onayla' } = {}) => (
+  await choiceDialog(title, message, [{ key: 'ok', label: okLabel, tone: danger ? 'danger' : 'primary' }])) === 'ok';
 
 /** Metni dosya olarak indirir. */
 export function downloadText(filename, text, type = 'application/json') {

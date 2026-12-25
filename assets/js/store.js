@@ -7,7 +7,7 @@ import { stampChanges, mergeStates, recomputeDetectedAmounts, withBaseAmounts } 
 import { tradingDateFor, createValueRecords } from './store-values.js';
 import { createFlowRecords } from './store-flows.js';
 import { createMidasSnapshot } from './store-midas.js';
-import { planMidasMerge, missingTrades, samePrice, tradeKey } from './midas-merge.js';
+import { planMidasMerge, missingTrades, absentTrades, samePrice, tradeKey } from './midas-merge.js';
 import { createTrackingRecords } from './store-tracking.js';
 
 const KEY = 'tefas-portfoy-v1';
@@ -77,7 +77,7 @@ let midasTx = loadMidasTransactions();
 // Midas hesap fotoğrafı ve canlı fiyatlar store-midas.js'te; bu cihazın durumuyla kurulur.
 const {
   getMidasAccountSnapshot, saveMidasAccountSnapshot, ensureMidasPositionsSynced, saveMidasLiveQuotes,
-  adoptCloudMidasSnapshot, adoptCloudLiveQuotes, dropStaleQuotes,
+  adoptCloudMidasSnapshot, adoptCloudLiveQuotes, dropStaleQuotes, clearMidasSnapshot,
 } = createMidasSnapshot({ get state() { return state; }, persist, GENERIC_CRYPTO_CODES });
 export { getMidasAccountSnapshot, saveMidasAccountSnapshot, ensureMidasPositionsSynced, saveMidasLiveQuotes };
 
@@ -467,31 +467,31 @@ export function daysSinceBackup() {
   return Math.floor((Date.now() - new Date(`${son}T00:00:00`).getTime()) / 86400000);
 }
 
-/** Yedeği içe aktarır. mode: 'replace' | 'merge' */
+/**
+ * Yedeği içe aktarır. mode: 'replace' (her şeyin yerine yedek geçer) | 'merge' (yalnızca hesapta olmayan alım
+ * satımlar eklenir). Döner: replace'te toplam, merge'de eklenen işlem sayısı.
+ */
 export function importJSON(text, mode = 'replace') {
   const parsed = JSON.parse(text);
   if (!parsed || !Array.isArray(parsed.tx)) throw new Error('Dosya bir portföy yedeği değil.');
 
   if (mode === 'merge') {
-    const existing = new Set(state.tx.map((t) => t.id));
-    let added = 0;
-    for (const t of parsed.tx) {
-      if (existing.has(t.id)) continue;
-      state.tx.push({ ...t, id: uid(), profile: state.activeProfile });
-      added += 1;
-    }
-    const knownMidas = new Set(midasTx.map(transactionFingerprint));
-    let midasAdded = 0;
-    for (const t of Array.isArray(parsed.midasTx) ? parsed.midasTx : []) {
-      const fingerprint = transactionFingerprint(t);
-      if (knownMidas.has(fingerprint)) continue;
-      midasTx.push({ ...t, id: `midas-${uid()}`, profile: state.activeProfile, source: 'midas' });
-      knownMidas.add(fingerprint);
-      midasAdded += 1;
-    }
+    const midasRows = new Set(Array.isArray(parsed.midasTx) ? parsed.midasTx : []);
+    const absent = absentTrades([...parsed.tx, ...midasRows], [...state.tx, ...midasTx]);
+    // Kimlik korunur ki aynı yedek yeniden birleştirilince kayıt (düzeltilmiş olsa da) tanınsın. Silinen kaydın
+    // kimliği yeniden kullanılmaz: eşitleme onu her cihazda silinmiş sayar.
+    const deleted = new Set(state.deletedTxIds || []);
+    const typed = absent.filter((t) => !midasRows.has(t));
+    const imported = absent.filter((t) => midasRows.has(t));
+    state.tx.push(...typed.map((t) => ({
+      ...t, id: t.id && !deleted.has(t.id) ? t.id : uid(), profile: state.activeProfile,
+    })));
+    midasTx.push(...imported.map((t) => ({
+      ...t, id: t.id || `midas-${uid()}`, profile: state.activeProfile, source: 'midas',
+    })));
     persist();
-    if (midasAdded) persistMidasTransactions();
-    return added;
+    if (imported.length) persistMidasTransactions();
+    return absent.length;
   }
 
   state = migrate(parsed);
@@ -504,7 +504,7 @@ export function importJSON(text, mode = 'replace') {
   if (!Array.isArray(parsed.midasTx)) refreshMidasTxCloud();
   persist();
   if (Array.isArray(parsed.midasTx)) persistMidasTransactions({ intended: true });
-  return state.tx.length;
+  return state.tx.length + midasTx.length;
 }
 
 /**
@@ -513,6 +513,10 @@ export function importJSON(text, mode = 'replace') {
  */
 export function adoptCloudState(remoteState) {
   const remote = migrate(remoteState);
+  // Başka bir cihazda "Tüm Verileri Sil" denmişse bu tarayıcıdaki Midas kayıtları da silinir; yoksa hesaba geri yazılırdı.
+  if (remote.resetEpoch && remote.resetEpoch === remote.syncEpoch && remote.resetEpoch > Number(state.syncEpoch || 0)) {
+    clearMidasRecords();
+  }
   const merged = migrate(mergeStates(state, remote));
   const differs = JSON.stringify(merged) !== JSON.stringify(remote);
   state = merged;
@@ -525,11 +529,19 @@ export function adoptCloudState(remoteState) {
   return differs || txChanged;
 }
 
+/** Midas'ın bu tarayıcıda ayrı anahtarlarda duran kayıtları: işlemler ve hesap fotoğrafı. */
+function clearMidasRecords() {
+  midasTx = [];
+  try { localStorage.setItem(MIDAS_KEY, '[]'); } catch { /* bellekteki silindi */ }
+  clearMidasSnapshot();
+}
+
 export function resetAll() {
   state = defaultState();
-  // Sıfırlama yeni bir dönem başlatır: öbür cihazlardaki eski kayıtlar geri gelmez.
+  // Sıfırlama yeni bir dönem başlatır: öbür cihazlardaki eski kayıtlar geri gelmez (bkz. adoptCloudState).
   state.syncEpoch = Date.now();
-  midasTx = [];
+  state.resetEpoch = state.syncEpoch;
+  clearMidasRecords();
   persist();
   persistMidasTransactions();
 }

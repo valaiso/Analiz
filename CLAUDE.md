@@ -31,9 +31,10 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Aylık rapor | `report.js` (hesap), `views/rapor.js` (A4 görünüm) |
 | Midas aktarımı | `midas-import.js`, `midas-merge.js` (`planMidasMerge`: okunan emri kayıtla eşleştirme, `judgeRead`: bozuk okumayı reddetme), `store.js` (`addMidasTransactions`), `store-midas.js`, `views/islemler-midas.js`, `scan-rebuild.js` |
 | Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları, `summarizeRead`: okumanın eksikleri); sonuç Ayarlar'da |
-| Yedek | `store.js` (`exportJSON`, `importJSON`), `cloud-backup.js` (sunucunun gece yedeğini okur) |
+| Yedek | `store.js` (`exportJSON`, `importJSON`; birleştirmede eksikleri `midas-merge.js` → `absentTrades` bulur), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
 | Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
+| Sayfa yeniden çizilince kalan seçimler | `screen-memory.js` (`remember`, `rememberOpen`) |
 | Grafik, tema, tatil | `charts.js` (kendi SVG kodu), `theme.js`, `holidays.js` |
 | Atlas teması | `views/atlas.js` (`arrangeAtlas`: çizilmiş sayfayı yeniden dizer, bölümleri `TITLES`'taki başlıklardan bulur), `views/atlas-icons.js`, `account-summary.js` (sınıf toplamları), `css/atlas.css` |
 
@@ -94,6 +95,11 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
   `views/atlas.js` → `TITLES` da değişmeli (`tests/atlas.test.js` uyarır). `atlas.css` kuralları `html[data-palette="atlas"]` ya da `.at-` ile başlar;
   telefon menüsü `position: fixed` yapılmaz (iPhone ana ekran uygulamasında ekranın ortasında kalıyordu). Rapor PDF'i bütün temalarda aynıdır.
 - Form doluyken arka plan çizimi ertelenir (`form-guard.js`); bunu atlayan yeni bir yenileme yazma.
+- Fiyat yenilenince sayfa baştan çizilir. Yeni bir seçim (kutu, sıralama, sayfa numarası, açılır bölüm) görünümün içinde `let` ile tutulursa
+  her dakika silinir; `screen-memory.js` ile saklanır, kullanıcı sayfa değiştirince unutulur.
+- **"Tüm Verileri Sil" Midas kayıtlarını da siler.** Midas işlemleri ve hesap fotoğrafı ayrı anahtarlardadır; `resetEpoch` sayesinde öbür
+  cihazlar da kendi kopyalarını siler, yoksa eski veriyi hesaba geri yazarlar.
+- Onay pencerelerinde Vazgeç, ✕, Esc ve dışına basmak aynıdır ve hiçbir şey yapmaz (`util.js` → `choiceDialog`).
 - **Elle güncellenen sabitler:** `BOND_TAX_DECISION_UNTIL` (2026-12-31), `TAX_LIMITS` (her yıl), `holidays.js` (dini bayramlar),
   günlük değişimi olmayan fonlar (`NO_DAILY_CHANGE`, `daily_push.py` ve `market-metrics.js`).
 

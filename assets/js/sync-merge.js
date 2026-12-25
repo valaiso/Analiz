@@ -9,7 +9,7 @@
      - günlük değerler gün gün, ayarlar anahtar anahtar, diğer alanlar alan alan birleşir.
    - Damgası olmayan (bu sürümden önce yazılmış) bilgide buluttaki geçerlidir; bu eski davranıştır.
    - Yedekten geri yükleme ya da sıfırlama yeni bir dönem (syncEpoch) başlatır. Dönemi yeni olan durum
-     olduğu gibi geçer.
+     olduğu gibi geçer. Sıfırlamada resetEpoch da yazılır: öbür cihaz Midas kayıtlarını siler (store.js adoptCloudState).
 
    Bu dosya tarayıcıya bağlı değildir; testler doğrudan çağırır. */
 

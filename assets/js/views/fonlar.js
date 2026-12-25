@@ -10,6 +10,7 @@ import { lineChart, donutWithLegend, scatterChart, correlationTable } from '../c
 import { dailyReturns, correlation } from '../portfolio.js';
 import { rollingReturns } from '../insights.js';
 import { sortableTable, RANGES, rangeSelector, tonedSection } from './common.js';
+import { remember } from '../screen-memory.js';
 
 const PAGE_SIZE = 60;
 const MAX_KARSILASTIRMA = 5;
@@ -303,10 +304,12 @@ export function renderFonlar(ctx) {
     .sort((a, b) => a.localeCompare(b, 'tr'));
   const kinds = [...new Set(visibleFunds.map((f) => f.kind))];
 
-  const state = { query: '', cat: '', kind: '', limit: PAGE_SIZE, onlyMine: false };
+  const state = remember('fonlar', () => ({
+    query: '', cat: '', kind: '', limit: PAGE_SIZE, onlyMine: false, sort: { key: 'size', dir: 'desc' },
+    secili: new Set(), compare: new Set(), compareRange: '1y',
+  }));
   const mine = new Set((ctx.analysis?.open || []).map((x) => x.code));
-  const secili = new Set();
-  const fundCompareSelected = new Set();
+  const { secili, compare: fundCompareSelected } = state;
 
   const search = h('input', {
     type: 'search', placeholder: 'Fon kodu veya ünvan ara…',
@@ -319,8 +322,17 @@ export function renderFonlar(ctx) {
     h('option', { value: '' }, 'Tüm tipler'),
     kinds.map((k) => h('option', { value: k },
       { YAT: 'Yatırım', EMK: 'Emeklilik', BYF: 'Borsa Yatırım' }[k] || k)));
-  const mineBtn = h('button', { class: 'btn', type: 'button', 'aria-pressed': 'false' },
-    'Sadece portföyüm');
+  const mineBtn = h('button', { class: 'btn', type: 'button' }, 'Sadece portföyüm');
+  const showMineBtn = () => {
+    mineBtn.setAttribute('aria-pressed', String(state.onlyMine));
+    mineBtn.style.background = state.onlyMine ? 'var(--accent-soft)' : '';
+  };
+  search.value = state.query;
+  catSel.value = state.cat;
+  state.cat = catSel.value; // listede artık olmayan seçim düşer
+  kindSel.value = state.kind;
+  state.kind = kindSel.value;
+  showMineBtn();
 
   const tableBox = h('div');
   const countLabel = h('span', { class: 'sub' });
@@ -378,7 +390,6 @@ export function renderFonlar(ctx) {
   const fundCompareChart = h('div', { class: 'chart' });
   const fundCompareSelectedList = h('div', { class: 'btn-row', style: 'margin-top:10px' });
   const fundCompareSummary = h('div', { class: 'btn-row', style: 'margin-top:10px' });
-  let fundCompareRange = '1y';
   let fundCompareRenderId = 0;
   const renderFundComparison = () => {
     const renderId = ++fundCompareRenderId;
@@ -421,7 +432,7 @@ export function renderFonlar(ctx) {
           'Seçilen fonların en az ikisi için fiyat geçmişi bulunamadı.'));
         return;
       }
-      const period = RANGES.find((range) => range.key === fundCompareRange) || RANGES[3];
+      const period = RANGES.find((range) => range.key === state.compareRange) || RANGES[3];
       const latestIndex = Math.min(lastIndex(), ...validHistories.map((history) => history.i + history.p.length - 1));
       const earliestIndex = Math.max(...validHistories.map((history) => history.i));
       const requestedDate = period.days ? addDays(DB.calendar[latestIndex], -period.days) : DB.calendar[0];
@@ -494,8 +505,8 @@ export function renderFonlar(ctx) {
     h('div', { class: 'card-head' }, h('div', {},
       h('h2', {}, 'Fon Getiri Karşılaştırması'),
       h('span', { class: 'sub' }, 'Yalnızca yatırım ve emeklilik fonları · aynı tarihte 100’den başlar')),
-      rangeSelector(fundCompareRange, (range) => {
-        fundCompareRange = range.key;
+      rangeSelector(state.compareRange, (range) => {
+        state.compareRange = range.key;
         renderFundComparison();
       })),
     h('p', { class: 'dim', style: 'margin:0 0 10px;font-size:.8125rem' },
@@ -531,7 +542,7 @@ export function renderFonlar(ctx) {
   const apply = () => {
     const q = state.query.toLocaleUpperCase('tr');
     let rows = visibleFunds.filter((f) => {
-      if (state.onlyMine && !mine.has(f.code)) return false;
+      if (state.onlyMine && mine.size && !mine.has(f.code)) return false;
       if (state.cat && f.cat !== state.cat) return false;
       if (state.kind && f.kind !== state.kind) return false;
       if (!q) return true;
@@ -542,7 +553,8 @@ export function renderFonlar(ctx) {
     countLabel.textContent = `${total} fon eşleşti · ${rows.length} tanesi listeleniyor`;
 
     const table = sortableTable({
-      initialSort: { key: 'size', dir: 'desc' },
+      initialSort: state.sort,
+      onSort: (sort) => { state.sort = sort; },
       onRowClick: (row) => showFundDetail(row.code, ctx),
       rows,
       columns: [
@@ -648,8 +660,7 @@ export function renderFonlar(ctx) {
   });
   mineBtn.addEventListener('click', () => {
     state.onlyMine = !state.onlyMine;
-    mineBtn.setAttribute('aria-pressed', String(state.onlyMine));
-    mineBtn.style.background = state.onlyMine ? 'var(--accent-soft)' : '';
+    showMineBtn();
     state.limit = PAGE_SIZE;
     apply();
   });
@@ -666,6 +677,7 @@ export function renderFonlar(ctx) {
     compareBar,
     tableBox));
 
+  cizCompareBar();
   apply();
   cizHarita();
   return root;
