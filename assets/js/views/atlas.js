@@ -3,7 +3,7 @@
    o parça atlanır, sayfanın geri kalanı yerinde kalır. Rakamlar görünümlerden (ctx.summary, ctx.goal, ctx.rates),
    account-summary.js'ten ve kayıtlardan gelir. Görünüş css/atlas.css'te. */
 
-import { h, tlSigned, pct, pctSigned, cls, isNum, fmtDate } from '../util.js';
+import { h, tlSigned, pct, pctSigned, pctFixed, cls, isNum, fmtDate } from '../util.js';
 import { DB } from '../data.js';
 import { transactions, afterTrackingStart, getMidasAccountSnapshot } from '../store.js';
 import { accountSummary } from '../account-summary.js';
@@ -237,36 +237,22 @@ const periodText = (label) => label.replace(/^(\d+)([HAY])$/, (_, count, unit) =
 
 function kiyaslama(node, ctx) {
   const chartCard = node.querySelector('.sec-lite');
-  const toggles = chartCard?.querySelector('.btn-row');
+  const list = chartCard?.querySelector('.bench-list');
   const ranges = chartCard?.querySelector('.seg');
   const chart = chartCard?.querySelector('.chart');
-  if (!toggles || !ranges || !chart || !ctx.rates) { head(node, 'Getiri Kıyaslaması'); return; }
+  if (!list || !ranges || !chart || !ctx.rates) { head(node, 'Getiri Kıyaslaması'); return; }
   const top = head(node, 'Getiri Kıyaslaması', ranges);
   chartCard.querySelector('h2').textContent = 'Getirilerin seyri';
   const now = h('div', { class: 'at-gain-now' });
   chart.before(now);
-  const rate = () => h('b', { class: 'at-rate' });
-  const mine = rate();
-  const buttons = [...toggles.querySelectorAll('button')].map((item) => {
-    const value = rate();
-    item.append(value);
-    return value;
-  });
-  top.after(h('div', { class: 'at-pair' }, chartCard, h('section', { class: 'card at-benches' }, h('h2', {}, 'Kıyas ölçütleri'),
-    h('div', { class: 'at-mine' }, h('i', { html: '✓' }), 'Portföyüm', mine), toggles)));
-  const write = (element, value) => {
-    element.textContent = isNum(value) ? pctSigned(value, 1) : '—';
-    element.className = `at-rate ${cls(value)}`;
-  };
+  top.after(h('div', { class: 'at-pair' }, chartCard, h('section', { class: 'card at-benches' }, h('h2', {}, 'Sıralama'), list)));
   const show = () => {
     const rates = ctx.rates.read();
     // Kayıt seçili dönemden kısaysa portföyün getirisi ilk kayıttan beri yazılır; listede dönem uymadığı için boş kalır.
     const covered = isNum(rates.portfolio) && rates.period;
     const value = covered ? rates.portfolio : rates.sinceStart;
-    now.replaceChildren(h('b', { class: cls(value) }, isNum(value) ? pctSigned(value, 1) : '—'),
+    now.replaceChildren(h('b', { class: cls(value) }, pctFixed(value, 1)),
       h('small', {}, `Portföyün getirisi · ${covered ? periodText(rates.period) : `${fmtDate(rates.firstRecord)} tarihinden beri`}`));
-    write(mine, rates.portfolio);
-    buttons.forEach((element, index) => write(element, rates.benchmarks[index]));
   };
   ctx.rates.onChange = show;
   show();

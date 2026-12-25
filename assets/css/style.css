@@ -280,6 +280,17 @@ td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-spa
 .chart-legend .item { display: inline-flex; align-items: center; gap: 6px; cursor: default; }
 .chart-legend .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 
+/* Kıyaslama: grafikteki portföy ve kıyaslar. Kutucuk çizginin rengidir; boş kutucuk çizilmeyen kıyas. */
+.bench-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.bench-item { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 11px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .8125rem; text-align: left; }
+button.bench-item { cursor: pointer; }
+button.bench-item:hover { color: var(--accent); }
+.bench-item.is-mine { background: var(--accent-soft); font-weight: 650; }
+.bench-item i { flex: none; width: 16px; height: 16px; border-radius: 5px; }
+.bench-item[aria-pressed="false"] i { box-shadow: inset 0 0 0 1.5px var(--text-dim); opacity: .6; }
+.bench-item b { font-weight: 620; font-variant-numeric: tabular-nums; }
+
 .tooltip {
   position: absolute; pointer-events: none; z-index: 20;
   background: var(--surface); border: 1px solid var(--border);

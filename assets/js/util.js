@@ -41,6 +41,13 @@ export function pctSigned(v, digits = 2) {
   return (v > 0 ? '+' : v < 0 ? '−' : '') + `%${NUM.format(Math.abs(Number(v.toFixed(digits))))}`;
 }
 
+/** İşaretli yüzde, ondalığı sabit (+%5,0): alt alta yazılan getiriler hizalı durur. */
+export function pctFixed(v, digits = 2) {
+  if (!isNum(v)) return '—';
+  const rounded = Number(v.toFixed(digits));
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : ''}%${num(Math.abs(rounded), digits)}`;
+}
+
 export function num(v, digits = 2) {
   if (!isNum(v)) return '—';
   return new Intl.NumberFormat('tr-TR', {

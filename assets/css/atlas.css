@@ -270,22 +270,12 @@ html[data-palette="atlas"] :is(.at-fold, .at-map) .sec-body { padding: 14px 0 0;
 .at-gain-now { margin: 16px 0; }
 .at-gain-now b { font-size: 1.9375rem; font-weight: 600; letter-spacing: -.04em; }
 .at-gain-now small { display: block; color: var(--text-dim); }
-.at-kiyaslama .at-pair .chart-legend { display: none; }
-.at-benches .btn-row { display: grid; gap: 0; }
-.at-benches :is(.btn, .at-mine) { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 45px; padding: 0; border: 0;
-  border-bottom: 1px solid var(--border); border-radius: 0; background: none; font-size: .875rem; font-weight: 500; text-align: left; }
-.at-benches .btn { border-color: var(--border) !important; opacity: 1 !important; } /* satır içi renk ve solukluk yerine kutucuk */
-.at-benches .btn:last-child { border-bottom: 0; }
-.at-benches .btn:hover { color: var(--accent); }
-.at-benches .btn[aria-pressed="false"] { color: var(--text-dim); }
-.at-benches .swatch, .at-mine > i { display: grid !important; place-items: center; flex: none; width: 17px !important; height: 17px !important; border-radius: 5px !important; background: var(--accent); color: #fff; }
-.at-benches .swatch::after { content: "✓"; font-size: .75rem; line-height: 1; }
-.at-benches .btn[aria-pressed="false"] .swatch { background: none !important; box-shadow: inset 0 0 0 1.5px var(--text-dim); }
-.at-benches .btn[aria-pressed="false"] .swatch::after { content: none; }
-.at-rate { margin-left: auto; font-size: .8125rem; font-weight: 620; font-variant-numeric: tabular-nums; }
-.at-benches .btn[aria-pressed="false"] .at-rate { color: var(--text-dim); }
-.at-mine { margin-top: 10px; }
-html[data-palette="atlas"][data-tone="grafit"] :is(.at-mine > i, .at-benches .swatch) { color: var(--on-accent); }
+.at-benches .bench-list { display: grid; gap: 0; margin: 10px 0 0; }
+.at-benches .bench-item { gap: 10px; width: 100%; min-height: 45px; padding: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: none; font-size: .875rem; }
+.at-benches .bench-item:last-child { border-bottom: 0; }
+.at-benches .bench-item b { margin-left: auto; }
+.at-benches .bench-item.is-mine { width: auto; margin: 0 -10px; padding: 0 10px; border-bottom-color: transparent; border-radius: 9px; background: var(--accent-soft); }
 
 /* Risk */
 .at-measures { align-items: stretch; }

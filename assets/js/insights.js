@@ -355,47 +355,33 @@ export function rollingReturns(dates, values, windowDays = 365) {
 /* ------------------------------------------------------- karşı-olgusal senaryo */
 
 /**
- * "Aynı parayı, aynı tarihlerde X'e koysaydım ne olurdu?"
+ * "Aynı parayı, aynı günlerde X'e koysaydım ne olurdu?"
  *
- * Senin gerçek nakit akışların (alışlar para girişi, satışlar çıkış) kıyas
- * varlığına uygulanır. Portföyünle aynı para akışını kullandığı için sonuç
- * doğrudan karşılaştırılabilir.
+ * Başlangıçtaki portföy değeri ilk gün, sonradan eklenen (+) ya da çekilen (−) para kendi gününde X'e gider.
+ * Alım satımlar sayılmaz: varlık değiştirmek yeni para değildir, takipten önce alınmış varlığın satışı da çekilen
+ * para değildir. Gerçek portföy aynı değer ve aynı para hareketleriyle ölçüldüğü için satırlar karşılaştırılabilir.
+ * @param history  { 'YYYY-AA-GG': ₺ } kayıtlı günlük toplamlar
+ * @param flows    [{ date, amount }] (+ yatırma, − çekme)
+ * @param priceOn  X'in bir gündeki değeri; verilmezse gerçek portföyün sonucu döner
  */
-export function counterfactual(txs, benchValues) {
-  let birim = 0;
-  let yatirilan = 0;
-  let gecerli = false;
-
-  for (const t of [...txs].sort((a, b) => (a.date < b.date ? -1 : 1))) {
-    if (!isNum(t.units) || !isNum(t.price)) continue;
-    const idx = Math.max(0, indexForDate(t.date));
-    const fiyat = benchValues[idx];
-    if (!isNum(fiyat) || fiyat <= 0) continue;
-    const fx = fxToTRY(t.code, idx);
-    if (!isNum(fx)) continue;
-    gecerli = true;
-    const masraf = (Number(t.fee) || 0) * fx;
-    if (t.type === 'SAT') {
-      const tutar = t.units * t.price * fx - masraf;
-      birim = Math.max(0, birim - tutar / fiyat);
-      yatirilan -= tutar;
-    } else {
-      const tutar = t.units * t.price * fx + masraf;
-      birim += tutar / fiyat;
-      yatirilan += tutar;
+export function sameMoney(history, flows, priceOn = null) {
+  const dates = Object.keys(history || {}).filter((date) => Number(history[date]) > 0).sort();
+  if (dates.length < 2) return null;
+  const [first, last] = [dates[0], dates.at(-1)];
+  const money = [{ date: first, amount: Number(history[first]) },
+    ...(flows || []).filter((flow) => flow.date > first && flow.date <= last && Number(flow.amount))];
+  const invested = money.reduce((sum, item) => sum + Number(item.amount), 0);
+  let value = Number(history[last]);
+  if (priceOn) {
+    const end = priceOn(last);
+    value = 0;
+    for (const item of money) {
+      const price = priceOn(item.date);
+      if (!(price > 0) || !(end > 0)) return null;
+      value += (Number(item.amount) * end) / price;
     }
   }
-  if (!gecerli) return null;
-
-  const sonFiyat = [...benchValues].reverse().find((v) => isNum(v) && v > 0);
-  if (!isNum(sonFiyat)) return null;
-  const deger = birim * sonFiyat;
-  return {
-    value: deger,
-    invested: yatirilan,
-    gain: deger - yatirilan,
-    gainPct: yatirilan > EPS ? ((deger - yatirilan) / yatirilan) * 100 : null,
-  };
+  return { value, invested, gain: value - invested, gainPct: invested > EPS ? ((value - invested) / invested) * 100 : null };
 }
 
 /**
@@ -497,32 +483,26 @@ export function monthReturn(history, flows, month) {
 
 /**
  * TÜFE çizgisi için günlük seri: TÜFE ayda bir açıklanır (seri açıklama gününde basamak yapar).
- * Açıklanmamış ay için son açıklanan aylık oran güne yayılır: Kasım'da Ekim'in oranıyla, Aralık'ta
- * Kasım'ınkiyle gün gün yükselir. Bir ay dolunca (açıklama gecikirse) o oranda durur; yeni rakam
- * açıklanınca seri gerçek endeks değerine oturur.
+ * İki açıklama arasında endeks gün gün, eşit oranla yükselir ve açıklama gününde gerçek değerine varır.
+ * Son açıklamadan sonra yeni rakam henüz bilinmez: son açıklanan aylık oranla ilerler, bir ay dolunca
+ * (açıklama gecikirse) durur. Geçmiş aylar tahminle değil gerçek rakamla yayılır; yoksa enflasyon
+ * düşerken her açıklama gününde çizgi aşağı atlar ve o ayın enflasyonu sıfıra yakın çıkar.
  * @param values    TÜFE endeks değerleri (takvim günlerine hizalı, açıklamaya kadar sabit)
  * @param calendar  ISO tarihler (values ile aynı uzunlukta)
  */
 export function spreadMonthlyCpi(values, calendar) {
   const out = Array.isArray(values) ? values.slice() : [];
-  let previous = null;   // bir önceki açıklanan endeks
-  let base = null;       // son açıklanan endeks
-  let rate = null;       // son açıklanan aylık oran
-  let baseTime = null;
-  for (let i = 0; i < out.length; i += 1) {
-    const value = values[i];
-    if (!(value > 0)) continue;
-    if (base === null || value !== base) {
-      if (base !== null) previous = base;
-      base = value;
-      rate = previous > 0 ? value / previous - 1 : null;
-      baseTime = Date.parse(`${calendar[i]}T00:00:00Z`);
-      continue;
+  const time = (i) => Date.parse(`${calendar[i]}T00:00:00Z`) / 86400000;
+  const steps = [];   // endeksin değiştiği (açıklandığı) günler
+  out.forEach((value, i) => { if (value > 0 && value !== values[steps.at(-1)]) steps.push(i); });
+  steps.forEach((from, k) => {
+    const next = steps[k + 1];
+    const previous = steps[k - 1];
+    const rate = next != null ? values[next] / values[from] : previous != null ? values[from] / values[previous] : 1;
+    const days = next != null ? time(next) - time(from) : 30.44;
+    for (let i = from + 1; i < (next ?? out.length); i += 1) {
+      if (values[i] > 0 && days > 0) out[i] = values[from] * rate ** Math.min(1, (time(i) - time(from)) / days);
     }
-    const days = (Date.parse(`${calendar[i]}T00:00:00Z`) - baseTime) / 86400000;
-    if (Number.isFinite(rate) && Number.isFinite(days) && days > 0) {
-      out[i] = base * (1 + rate) ** Math.min(1, days / 30.44);
-    }
-  }
+  });
   return out;
 }

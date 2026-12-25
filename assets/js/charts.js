@@ -34,12 +34,35 @@ function niceTicks(min, max, count = 5) {
 /* --------------------------------------------------------------- çizgi grafik */
 
 /**
+ * Çizgi uçlarındaki yazıların yerleri: her yazı kendi noktasının hizasında durur, sıkışanlar birbirinden `gap` kadar
+ * açılır ve hepsi `low`–`high` arasında kalır. Dönen dizi `points` ile aynı sıradadır.
+ */
+export function spreadLabels(points, gap, low, high) {
+  const order = points.map((at, index) => ({ at, index })).sort((a, b) => a.at - b.at || a.index - b.index);
+  // sum: kümedeki her yazının, kümenin ilk satırına göre istediği yer. Ortalaması kümenin en uygun yeridir.
+  const place = (block) => Math.max(low, Math.min(high - (block.items.length - 1) * gap, block.sum / block.items.length));
+  const blocks = [];
+  for (const item of order) {
+    let block = { items: [item], sum: item.at };
+    while (blocks.length && place(blocks.at(-1)) + blocks.at(-1).items.length * gap > place(block)) {
+      const above = blocks.pop();
+      block = { items: [...above.items, ...block.items], sum: above.sum + block.sum - block.items.length * above.items.length * gap };
+    }
+    blocks.push(block);
+  }
+  const out = [];
+  for (const block of blocks) block.items.forEach((item, row) => { out[item.index] = place(block) + row * gap; });
+  return out;
+}
+
+/**
  * @param {HTMLElement} container
  * @param {object} cfg
  *   dates: string[]  - x ekseni (ISO)
- *   series: [{ name, values:number[], color, dashed, fill, width, opacity }]  (sonraki seri öncekinin üstüne çizilir)
- *   height: px, yFormat: (v)=>string, valueFormat: (v)=>string
+ *   series: [{ name, values:number[], color, dashed, fill, width, opacity, strong }]  (sonraki seri öncekinin üstüne çizilir)
+ *   height: px ya da (genişlik)=>px, yFormat: (v)=>string, valueFormat: (v)=>string
  *   baseline: y ekseninde vurgulanacak değer (örn. 100 veya 0)
+ *   endLabels: alttaki liste yerine her çizginin ucuna adı ve son değeri yazılır (`strong` olanlar belirgin)
  */
 export function lineChart(container, cfg) {
   const draw = () => renderLine(container, cfg);
@@ -51,15 +74,14 @@ export function lineChart(container, cfg) {
 
 function renderLine(container, cfg) {
   const {
-    dates = [], series = [], height = 260, yFormat = (v) => String(Math.round(v)),
-    valueFormat, baseline = null, legend = true,
+    dates = [], series = [], yFormat = (v) => String(Math.round(v)),
+    valueFormat, baseline = null, legend = true, endLabels = false,
     xFormat = (date) => `${date.slice(5, 7)}/${date.slice(0, 4)}`,
   } = cfg;
 
   const width = Math.max(container.clientWidth || 640, 260);
-  const pad = { top: 12, right: 12, bottom: 26, left: 58 };
-  const plotW = width - pad.left - pad.right;
-  const plotH = height - pad.top - pad.bottom;
+  const height = typeof cfg.height === 'function' ? cfg.height(width) : cfg.height ?? 260;
+  const fmtVal = valueFormat || yFormat;
 
   const active = series.filter((s) => s.values?.some(isNum));
   container.replaceChildren();
@@ -82,6 +104,21 @@ function renderLine(container, cfg) {
   const padY = (max - min) * 0.06;
   min -= padY; max += padY;
 
+  const ticks = niceTicks(min, max, 5);
+  const endSize = width < 480 ? 11 : 12.5;
+  const ends = endLabels ? active.map((s) => {
+    const last = s.values.findLastIndex(isNum);
+    return { s, last, text: `${s.name} ${fmtVal(s.values[last], s)}` };
+  }) : [];
+  const widest = (texts, size) => Math.max(0, ...texts.map((text) => text.length)) * size * .58;
+  const pad = {
+    top: 12, bottom: 26,
+    left: endLabels ? widest(ticks.map(yFormat), 12) + 12 : 58,
+    right: endLabels ? widest(ends.map((end) => end.text), endSize) + 18 : 12,
+  };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
   const n = dates.length;
   const x = (i) => pad.left + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const y = (v) => pad.top + plotH - ((v - min) / (max - min)) * plotH;
@@ -92,7 +129,7 @@ function renderLine(container, cfg) {
   });
 
   // Yatay ızgara + y etiketleri
-  for (const tick of niceTicks(min, max, 5)) {
+  for (const tick of ticks) {
     const yy = y(tick);
     svg.append(svgEl('line', {
       x1: pad.left, x2: width - pad.right, y1: yy, y2: yy,
@@ -153,6 +190,22 @@ function renderLine(container, cfg) {
     }));
   });
 
+  // Çizgi uçları: nokta, ad ve son değer. Sıkıştığı için kayan yazı noktasına ince bir çizgiyle bağlanır.
+  const labelY = spreadLabels(ends.map((end) => y(end.s.values[end.last])), endSize + 5, pad.top, pad.top + plotH);
+  ends.forEach(({ s, last, text }, k) => {
+    const px = x(last), py = y(s.values[last]), edge = width - pad.right;
+    if (Math.abs(labelY[k] - py) > 5) {
+      svg.append(svgEl('path', { d: `M${px} ${py}L${edge + 12} ${labelY[k]}`, stroke: s.color, 'stroke-width': 1, opacity: .45 }));
+    }
+    svg.append(svgEl('circle', { cx: px, cy: py, r: s.strong ? 4.5 : 3, fill: s.color }));
+    const label = svgEl('text', {
+      x: edge + 14, y: labelY[k] + 4, 'font-size': endSize, 'font-weight': s.strong ? 650 : 450,
+      fill: s.strong ? 'var(--text)' : 'var(--text-dim)',
+    });
+    label.textContent = text;
+    svg.append(label);
+  });
+
   // İmleç
   const cursor = svgEl('line', {
     y1: pad.top, y2: pad.top + plotH, stroke: 'var(--text-dim)',
@@ -169,7 +222,11 @@ function renderLine(container, cfg) {
   const tip = h('div', { class: 'tooltip', style: 'opacity:0' });
   container.append(tip);
 
-  const fmtVal = valueFormat || yFormat;
+  // Uçları yazılı grafikte kutunun satırları da yüksekten alçağa dizilir: çizgilerin o günkü sırası.
+  const rowOrder = (i) => {
+    const keys = active.map((_, k) => k);
+    return endLabels ? keys.sort((a, b) => (active[b].values[i] ?? -Infinity) - (active[a].values[i] ?? -Infinity)) : keys;
+  };
   const move = (evt) => {
     const rect = svg.getBoundingClientRect();
     const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
@@ -182,8 +239,8 @@ function renderLine(container, cfg) {
     cursor.setAttribute('opacity', .45);
 
     const rows = [];
-    active.forEach((s, k) => {
-      const v = s.values[i];
+    rowOrder(i).forEach((k) => {
+      const s = active[k], v = s.values[i];
       if (isNum(v)) {
         dots[k].setAttribute('cx', px);
         dots[k].setAttribute('cy', y(v));
@@ -210,7 +267,7 @@ function renderLine(container, cfg) {
   svg.addEventListener('touchmove', move, { passive: true });
   svg.addEventListener('touchend', leave);
 
-  if (legend && active.length > 1) {
+  if (legend && !endLabels && active.length > 1) {
     container.append(h('div', { class: 'chart-legend' },
       active.map((s) => h('span', { class: 'item' },
         h('span', {

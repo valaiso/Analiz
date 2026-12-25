@@ -282,17 +282,25 @@ test('Getiri grafiği: para girişi birikmiş gerçek getiriyi artırmaz', () =>
   near(assert, r.growthPct.at(-1), r.twr, 1e-12);
 });
 
-test('TÜFE çizgisi: açıklanmamış ay önceki ayın oranıyla güne yayılır, yeni rakam gelince ona oturur', () => {
-  const calendar = ['2026-10-03', '2026-10-20', '2026-11-03', '2026-11-18', '2026-12-03', '2026-12-04'];
-  //                 Eylül açıkl.  aynı          Ekim açıkl. (%2,58) aynı    Kasım açıkl. (%2)  aynı
-  const values = [100, 100, 102.58, 102.58, 104.6316, 104.6316];
+test('TÜFE çizgisi: iki açıklama arasında gerçek rakama doğru yükselir, açıklanmamış ayda önceki ayın oranıyla ilerler', () => {
+  const calendar = ['2026-10-03', '2026-10-20', '2026-11-03', '2026-11-18', '2026-12-03', '2026-12-04', '2027-01-20'];
+  //                 Eylül açıkl.  aynı          Ekim açıkl. (%2,58) aynı    Kasım açıkl. (%2)  aynı        gecikmiş
+  const values = [100, 100, 102.58, 102.58, 104.6316, 104.6316, 104.6316];
   const out = spreadMonthlyCpi(values, calendar);
-  near(assert, out[2], 102.58);                                   // açıklama günü gerçek değer
-  near(assert, out[3], 102.58 * 1.0258 ** (15 / 30.44), 1e-9);    // 18 Kasım: Ekim oranının 15 günü
-  assert.ok(out[3] > 102.58 && out[3] < 102.58 * 1.0258);
-  near(assert, out[4], 104.6316);                                 // Kasım açıklandı: gerçek endeks
+  for (const i of [0, 2, 4]) near(assert, out[i], values[i]);     // açıklama günleri gerçek değer
+  near(assert, out[1], 100 * 1.0258 ** (17 / 31), 1e-9);
+  near(assert, out[3], 102.58 * 1.02 ** (15 / 30), 1e-9);         // 18 Kasım: Kasım'ın açıklanan oranı
   near(assert, out[5], 104.6316 * 1.02 ** (1 / 30.44), 1e-9);     // Aralık: Kasım oranıyla
-  near(assert, out[1], 100);                                      // ilk ayın oranı bilinmiyor: sabit
+  near(assert, out[6], 104.6316 * 1.02, 1e-9);                    // açıklama gecikirse bir aylık oranda durur
+  assert.equal(values[1], 100);                                   // verilen dizi değişmez
+});
+
+test('TÜFE çizgisi: enflasyon yavaşlayınca açıklama gününde aşağı atlamaz', () => {
+  const calendar = Array.from({ length: 95 }, (_, i) => new Date(Date.UTC(2026, 9, 5 + i)).toISOString().slice(0, 10));
+  const values = calendar.map((date) => (date < '2026-11-03' ? 100 : date < '2026-12-03' ? 102.58 : 103.7));
+  const out = spreadMonthlyCpi(values, calendar);
+  for (let i = 1; i < out.length; i += 1) assert.ok(out[i] >= out[i - 1] - 1e-9, `${calendar[i]}: ${out[i]} < ${out[i - 1]}`);
+  assert.deepEqual(spreadMonthlyCpi([null, null], calendar.slice(0, 2)), [null, null]);
 });
 
 test('Tasfiyedeki fonlar kayıtlardan bir kez çıkarılır; sunucunun eski kayıtları da düzeltilerek doldurulur', () => {

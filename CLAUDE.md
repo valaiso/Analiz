@@ -33,6 +33,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | Veri kontrolü | `verify.js` (`runDataChecks`), `trade-checks.js` (işlem kayıtları, `summarizeRead`: okumanın eksikleri); sonuç Ayarlar'da |
 | Yedek | `store.js` (`exportJSON`, `importJSON`; birleştirmede eksikleri `midas-merge.js` → `absentTrades` bulur), `cloud-backup.js` (sunucunun gece yedeğini okur) |
 | Panel | `views/panel.js` ve `panel-hero`, `panel-sections`, `panel-cashflow`, `panel-stopaj` |
+| Kıyaslama grafiği | `views/kiyaslama.js` (`pressBench`: dokunulan kıyas renklenir, `rankRates`: liste sırası), `charts.js` → `endLabels` (adlar çizginin ucunda). Çizginin ucundaki getiri listedekiyle aynı çıkmalı. "Aynı Parayı Başka Yere Koysaydım" `insights.js` → `sameMoney`: işlemlerden değil, günlük değer ve para giriş/çıkışından |
 | Öbür ekranlar | `views/`: `dagilim`, `kiyaslama`, `risk`, `islemler`, `fonlar`, `rapor`, `ayarlar`, `goal` |
 | Sayfa yeniden çizilince kalan seçimler | `screen-memory.js` (`remember`, `rememberOpen`) |
 | Grafik, tema, tatil | `charts.js` (kendi SVG kodu), `theme.js` (`THEMES`: Grafit, Atlas, Atlas Gece, Atlas Grafit), `holidays.js` |
