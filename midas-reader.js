@@ -118,11 +118,17 @@ function isOrderHeader(element, cryptoOnly = false) {
     && (cryptoOnly || cells.includes('Varlık') || cells.includes('Emir tipi'));
 }
 
+/** Yalnızca emir geçmişi tablosunda bulunan sütunlar. */
+const ORDER_ONLY_COLUMNS = ['Durum', 'Emir tipi', 'Alış/satış', 'Emir tarihi'];
+
 function isPositionsHeader(element, cryptoOnly = false) {
   const cells = headerCells(element);
   // Günlük/getiri/dağılım sütunları dar ekranda gizlenebilir. Tabloyu tanımak
   // için yalnızca sembol ve miktar/fiyat eksenlerini şart koş.
   const hasBaseColumns = ['Varlık', 'Adet', 'Fiyat'].every((label) => cells.includes(label));
+  // Emir geçmişinde de bu üç sütun vardır. Pozisyonlar tablosu ekranda yokken emirler varlık sanılıyordu:
+  // eldeki fonlar listeden düşüyor, değerleri nakit görünüyordu (25 Aralık 2026).
+  if (ORDER_ONLY_COLUMNS.some((label) => cells.includes(label))) return false;
   // Midas'ın Kripto Pozisyonlar tablosu ayrıca bir Pozisyon (piyasa değeri)
   // sütunu gösterir; yatırım hesabı tablosunda bu sütun yoktur.
   return hasBaseColumns && (cryptoOnly ? cells.includes('Pozisyon') : !cells.includes('Pozisyon'));
@@ -177,7 +183,9 @@ function positionSnapshotRows(cryptoOnly = false, diagnostics = {}) {
   const rowNodes = [...root.querySelectorAll('tr, [role="row"], [class*="row" i], li, div')]
     .filter((element) => element !== headerRow && isVisible(element))
     .map((element) => ({ element, text: textOf(element) }))
-    .filter(({ text }) => text.length > 0 && text.length < 600 && /[₺$€]|\b(?:USD|TRY)\b/i.test(text))
+    // Yönü ve tarihi olan satır emirdir; iki tablo aynı kutunun içindeyse varlık listesine karışmasın.
+    .filter(({ text }) => text.length > 0 && text.length < 600 && /[₺$€]|\b(?:USD|TRY)\b/i.test(text)
+      && !(TRADE_WORDS.test(text) && DATE_WORDS.test(text)))
     .sort((a, b) => a.text.length - b.text.length);
   diagnostics.rowNodes = rowNodes.length;
   diagnostics.containersChecked = 0;
