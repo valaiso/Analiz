@@ -397,7 +397,7 @@ def load_fee_table(conn: sqlite3.Connection) -> tuple[dict[str, dict], str]:
 
 
 def extra_instruments(held: list[dict], base: dict[str, dict], skip_codes: set[str]) -> dict[str, dict]:
-    """Sabit listeye hesaptaki açık hisse/ETF kodlarını ekler (held_symbols.py çıktısı).
+    """Sabit listeye hesaptaki açık ve yeni satılmış hisse/ETF kodlarını ekler (held_symbols.py çıktısı).
 
     TEFAS fonları (skip_codes) ve listede zaten olanlar eklenmez. TL kodlar BIST hissesi (KOD.IS),
     dolar kodlar ABD ETF'i sayılır. Böylece yeni alınan bir hisse kod değişikliği gerekmeden tanınır.

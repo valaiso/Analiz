@@ -12,7 +12,7 @@ Yayın: https://valaiso.github.io/Analiz/ (GitHub Pages). Depo herkese açık.
 | `assets/js/` | Hesap, durum ve eşitleme (haritası aşağıda); `views/` ekranlar |
 | `assets/css/`, `assets/fonts/` | `style.css`, `goal.css`, `rapor.css` (aylık rapor), `themes.css`, `atlas.css` (yalnızca Atlas temaları); Inter ve Noto Sans yazı tipleri (OFL) |
 | `scripts/update.py` | TEFAS ve kıyas verisi → `data/tefas.sqlite` → `dist/` |
-| `scripts/` | `tefas` (API), `benchmarks`, `fund_lists` (hafif liste), `buckets`, `categorize`, `check_fresh` (derleme gerekli mi), `check_imports`, `held_symbols` (hesaptaki kodlar), `market_holidays`, `daily_push` (18:00 bildirimi), `tq_report_push` (TEFAS Quant bildirimi) |
+| `scripts/` | `tefas` (API), `benchmarks`, `fund_lists` (hafif liste), `buckets`, `categorize`, `check_fresh` (derleme gerekli mi), `check_imports`, `held_symbols` (hesaptaki kodlar; satılanın fiyatı 62 gün daha yayımlanır), `market_holidays`, `daily_push` (18:00 bildirimi), `tq_report_push` (TEFAS Quant bildirimi) |
 | `.github/workflows/` | `update-data.yml` (veri + yayın), `daily-push.yml` (günlük bildirim), `tq-report-push.yml` (TEFAS Quant aylık rapor bildirimi) |
 | `supabase/` | `portfolio_state.sql`, `push_subscriptions.sql`, `value_history.sql`, `daily-backup.sql` (gece yedeği), `github-cron.sql` (dış zamanlayıcı), `functions/live-quotes` (canlı fiyat) |
 | `tests/` | `*.test.js` (Node) ve `test_*.py`; çok cihazlı eşitleme denemeleri `cihazlar.js` ile |

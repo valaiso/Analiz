@@ -2,6 +2,7 @@
 
 Çalıştırma: python -m unittest discover -s tests -p "test_*.py"
 """
+import datetime as dt
 import pathlib
 import sys
 import unittest
@@ -49,6 +50,30 @@ class HeldSymbolsTest(unittest.TestCase):
         self.assertEqual(rows["TUPRS"], "2026-11-12")  # fiyat havuzundaki alış tarihi önce gelir
         self.assertEqual(rows["ISCTR"], "2026-12-02")  # sonra işlem kaydındaki ilk alış
         self.assertEqual(rows["GARAN"], "2026-11-03")  # en son takip başlangıcı
+
+    def test_sold_stock_stays_listed_for_two_months(self):
+        def trade(code, kind, date, currency="TRY"):
+            return {"code": code, "type": kind, "date": date, "currency": currency}
+
+        row = state([{"code": "GARAN", "units": 10, "currency": "TRY"}])
+        row["state_json"]["midasTxCloud"] = [
+            trade("TUPRS", "AL", "2026-12-10"), trade("TUPRS", "SAT", "2026-12-28"),
+            trade("BIMAS", "AL", "2025-01-10"), trade("BIMAS", "SAT", "2026-12-01"),
+            trade("ASELS", "AL", "2026-09-01"), trade("ASELS", "SAT", "2026-10-15"),  # 62 günden eski satış
+            trade("VOO", "AL", "2026-11-20", "USD"), trade("VOO", "SAT", "2026-12-20", "USD"),
+            trade("GARAN", "AL", "2026-12-01"), trade("GARAN", "SAT", "2026-12-15"),  # bir kısmı satıldı, hâlâ elde
+            trade("BTC", "AL", "2026-12-01", "USD"), trade("BTC", "SAT", "2026-12-15", "USD"),  # kripto
+            trade("THYAO", "AL", "2026-12-20"), {"code": "kötü kod!", "type": "SAT", "date": "2026-12-20"}, None,
+        ]
+        rows = held_symbols.held_from_states([row], today=dt.date(2026, 12, 28))
+        self.assertEqual([(r["code"], r["currency"], r["start"]) for r in rows], [
+            ("BIMAS", "TRY", "2026-11-03"), ("GARAN", "TRY", "2026-11-03"),
+            ("TUPRS", "TRY", "2026-12-10"), ("VOO", "USD", "2026-11-20"),
+        ])
+        # Ayın 1'inde satılan, ertesi ayın son gününde de listededir (önceki ayın raporu).
+        codes = [r["code"] for r in held_symbols.held_from_states([row], today=dt.date(2027, 1, 31))]
+        self.assertIn("BIMAS", codes)
+        self.assertNotIn("BIMAS", [r["code"] for r in held_symbols.held_from_states([row], today=dt.date(2027, 2, 2))])
 
 
 @unittest.skipIf(update is None, "update.py içe aktarılamadı")
