@@ -106,7 +106,15 @@ export function addSiteMarketMetrics(positions) {
       // Başlangıçtan sonra ilk kez alınan varlık: K/Z zaten alış maliyetinden. Dolar varlıkta TL kârı kur farkını
       // da içermeli: maliyet, defterdeki alış günü kuruyla (dolar kârı bugünkü kurla çevrilirse kur farkı kaybolur).
       // Kartın dolar tutarı ve yüzdesi değişmez.
-      if (!usd || !entryMatches || !(entry.cost > 0)) return row;
+      if (!entryMatches || !(entry.cost > 0)) return row;
+      if (!usd) {
+        // Midas ortalama maliyeti kuruşa yuvarlar (ör. 20,1625 → 20,16); fark yalnızca bu yuvarlamaysa defterdeki gerçek
+        // alış tutarı kullanılır. Daha büyük fark, emirlerin eksik okunduğunu gösterir: Midas maliyeti kalır.
+        if (!(Math.abs(entry.cost / row.units - row.avgCost) <= 0.005 + 1e-9)) return row;
+        const totalPL = Math.round((row.marketValueTRY - entry.cost) * 100) / 100 + 0;
+        const share = totalPL / entry.cost * 100;
+        return { ...row, totalPLTRY: totalPL, totalPLNative: totalPL, totalPct: share, totalPctNative: share, purchasePLTRY: row.totalPLTRY };
+      }
       const totalPLTRY = Math.round((row.marketValueTRY - entry.cost) * 100) / 100 + 0;
       return {
         ...row, totalPLTRY, totalPct: totalPLTRY / entry.cost * 100, totalPctNative: row.totalPct, purchasePLTRY: row.totalPLTRY,
@@ -276,7 +284,7 @@ function computeSiteMarketMetrics(positions) {
         : regularSessionOpenNow(sessionTimezone);
     const useQuotePrice = hasLiveQuote && liveQuote.isRegularSessionBar !== false
       && marketSessionOpenNow && quoteAgeMinutes !== null && quoteAgeMinutes <= 30;
-    // Use a fresh in-session quote when available; otherwise keep the price
+    // Use a fresh in-session quote when it is newer than the Midas read; otherwise keep the price
     // read from Midas. Historical series must not replace the holding's price:
     // they can be stale or adjusted differently (notably THF/TP2).
     const exchangeTraded = canUseIntraday;
@@ -327,11 +335,19 @@ function computeSiteMarketMetrics(positions) {
         ? { date: snapshotDay, at: Date.parse(position.midasSnapshotCapturedAt) || 0, price: position.price } : null,
     ].filter(Boolean).sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at) : [];
     const newerThanHistory = newerCandidates.at(-1) || null;
+    // Yahoo, Borsa İstanbul fiyatını ~15 dakika geriden verir: Midas o kotasyondan sonra okutulduysa Midas'ın fiyatı
+    // daha yenidir (Aralık 2026: sabah alınan hisse, alıştan önceki fiyatla zararda görünüyordu). Kotasyon taramadan
+    // yeniyse, seans kapandıktan sonra da kotasyon kullanılır.
+    const snapshotIsNewer = snapshotPriceIsToday && midasPriceKnown && Number.isFinite(quoteTimestamp)
+      && Date.parse(position.midasSnapshotCapturedAt) > quoteTimestamp;
+    const quoteBeatsSnapshot = hasLiveQuote && liveQuote.isRegularSessionBar !== false && liveQuote.date === marketToday
+      && Number.isFinite(quoteTimestamp) && !snapshotIsNewer;
     const price = frozen ? position.price
-      : useQuotePrice ? liveQuote.price
+      : useQuotePrice && !snapshotIsNewer ? liveQuote.price
       : historyStale ? position.price
       : historyPriceIsToday && Number.isFinite(priceFromHistory) ? priceFromHistory
-        : snapshotPriceIsToday && Number.isFinite(position.price) && position.price > 0 ? position.price
+        : snapshotPriceIsToday && Number.isFinite(position.price) && position.price > 0
+          ? (quoteBeatsSnapshot ? liveQuote.price : position.price)
         : newerThanHistory ? newerThanHistory.price
         : Number.isFinite(priceFromHistory) ? priceFromHistory
           : Number.isFinite(DB.byCode.get(position.code)?.price) ? DB.byCode.get(position.code).price

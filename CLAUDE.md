@@ -50,7 +50,8 @@ fonksiyon adıyla ara. Hiçbir dosya 1000 satırı geçmesin; geçecekse böl.
 - **Kaynaklar:** TEFAS, yfinance, Borsa İstanbul, Yahoo, TCMB EVDS; fon ücreti ve stopaj TEFAS Quant'ın `funds.json`'undan.
 - **Midas:** tarayıcı eklentisi `window.postMessage` ile (`ANALIZ_MIDAS_EXTENSION` kanalı) gönderir. Eklentinin kodu bu dalda değil,
   `origin/midas-reader` dalındadır. Site, `midas-import.js` → `REQUIRED_READER_VERSION`'dan eski eklentiyle okumaz; okuma biçimi değişirse ikisi birlikte yükseltilir.
-- **Canlı fiyat:** bilgisayarda eklenti, yoksa `live-quotes` fonksiyonu.
+- **Canlı fiyat:** bilgisayarda eklenti, yoksa `live-quotes` fonksiyonu. İkisi de Yahoo'dan gelir ve BIST'te ~15 dakika gecikmelidir: aynı günün
+  Midas okuması ile kotasyonundan hangisi yeniyse o kullanılır (`market-metrics.js`, `tests/fiyat-secimi.test.js`).
 - **Bulut:** `portfolio_state` tablosunda kullanıcı başına tek satır (`state_json`). `persist()` → damgalama → `enqueueCloudSave`; bulut bu arada
   değiştiyse yazmadan önce birleştirilir. Geri yükleme ve sıfırlama yeni bir dönem (`syncEpoch`) başlatır.
 
