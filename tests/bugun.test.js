@@ -11,6 +11,7 @@ register(`data:text/javascript,${encodeURIComponent(`
     : next(specifier, context));
 `)}`);
 
+process.env.TZ = 'Europe/Istanbul';   // CI UTC'de çalışır; hata yalnızca Türkiye saatinde görünür
 const RealDate = Date;
 let now = null;
 globalThis.Date = class extends RealDate {
@@ -21,6 +22,7 @@ const at = (iso) => { now = RealDate.parse(iso); };
 
 globalThis.document.addEventListener = () => {};   // ortak görünüm parçaları yüklenirken olay dinler
 const { DB } = await import('../assets/js/data.js');
+const { addDays } = await import('../assets/js/util.js');
 const store = await import('../assets/js/store.js');
 const { parseCSV } = await import('../assets/js/views/ayarlar.js');
 
@@ -42,4 +44,12 @@ test('Yedek tarihi Türkiye günüyle yazılır ve geçen gün aynı günle say�
   assert.equal(store.daysSinceBackup(), 0);
   at('2030-05-04T00:30:00+03:00');   // UTC'de hâlâ 3 Mayıs
   assert.equal(store.daysSinceBackup(), 1);
+});
+
+test('Tarihe gün ekleyip çıkarmak Türkiye saatinde bir gün kaymaz', () => {
+  assert.equal(new Date(2030, 0, 1).getTimezoneOffset(), -180, 'deneme Türkiye saatinde çalışmalı');
+  assert.equal(addDays('2030-06-30', -30), '2030-05-31');
+  assert.equal(addDays('2030-05-03', 0), '2030-05-03');
+  assert.equal(addDays('2029-12-31', 1), '2030-01-01');
+  assert.equal(addDays('2028-03-01', -1), '2028-02-29');
 });

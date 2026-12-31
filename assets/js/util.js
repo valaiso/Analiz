@@ -80,8 +80,8 @@ export const cls = (v) => (!isNum(v) || v === 0 ? '' : v > 0 ? 'up' : 'down');
 
 /** ISO tarihe gün ekler/çıkarır. */
 export function addDays(iso, days) {
-  const d = new Date(iso + 'T00:00:00');
-  d.setDate(d.getDate() + days);
+  const d = new Date(`${iso}T12:00:00Z`);   // UTC: yerel gece yarısı Türkiye'de bir önceki UTC günüdür
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
