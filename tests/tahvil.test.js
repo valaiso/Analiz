@@ -179,25 +179,28 @@ test('Kupon stopajı ayarı: yalnızca karar tarihinden sonraki TL kuponlarına 
   const store = await import('../assets/js/store.js');
   const bond = {
     id: 'x', kind: 'tahvil', isin: 'TRT010199T11', currency: 'TRY', nominal: 1000, paid: 1000, couponRate: 10, couponCount: 4,
-    buyDate: '2026-06-01', issueDate: '2026-03-15', maturity: '2028-03-15',
+    buyDate: '2027-06-01', issueDate: '2027-03-15', maturity: '2029-03-15',
   };
   const gross = () => b.bondCashflows(bond).filter((f) => f.kind === 'kupon').map((f) => [f.date, f.amount]);
   assert.ok(gross().every(([, amount]) => amount === 100), 'varsayılan %0');
   store.setSetting('bondCouponTaxPct', 10);
   try {
+    // Karar 2027 sonuna kadar: önceki kupon kesintisiz, sonraki ayardaki oranla.
+    assert.deepEqual([b.couponTaxPct(bond, '2027-12-31'), b.couponTaxPct(bond, '2028-01-01')], [0, 10]);
     for (const [date, amount] of gross()) near(amount, date > b.BOND_TAX_DECISION_UNTIL ? 90 : 100);
     // Dekontu eklenmiş kupon: hesaba geçen tutar aynen kullanılır.
-    const withReceipt = { ...bond, coupons: [{ date: '2027-03-15', amount: 95 }] };
-    assert.equal(b.bondCashflows(withReceipt).find((f) => f.date === '2027-03-15').amount, 95);
+    const withReceipt = { ...bond, coupons: [{ date: '2028-03-15', amount: 95 }] };
+    assert.equal(b.bondCashflows(withReceipt).find((f) => f.date === '2028-03-15').amount, 95);
     // Eurobond (dövizli) kuponunda stopaj yok.
     const euro = { ...bond, kind: 'eurobond', currency: 'USD' };
     assert.ok(b.bondCashflows(euro).filter((f) => f.kind === 'kupon').every((f) => f.amount === 100));
     // Hatırlatma: karar bitmeden yok; bittikten sonra TL tahvil varsa var, "kontrol ettim" sonrası yok.
-    assert.equal(b.bondTaxReminderDue('2026-12-10', [bond]), false);
-    assert.equal(b.bondTaxReminderDue('2027-01-02', [bond]), true);
-    assert.equal(b.bondTaxReminderDue('2027-01-02', [euro]), false);
-    store.setSetting('bondTaxReminderDone', b.BOND_TAX_DECISION_UNTIL);
     assert.equal(b.bondTaxReminderDue('2027-01-02', [bond]), false);
+    assert.equal(b.bondTaxReminderDue('2027-12-31', [bond]), false);
+    assert.equal(b.bondTaxReminderDue('2028-01-02', [bond]), true);
+    assert.equal(b.bondTaxReminderDue('2028-01-02', [euro]), false);
+    store.setSetting('bondTaxReminderDone', b.BOND_TAX_DECISION_UNTIL);
+    assert.equal(b.bondTaxReminderDue('2028-01-02', [bond]), false);
   } finally {
     store.setSetting('bondCouponTaxPct', 0);
     store.setSetting('bondTaxReminderDone', null);

@@ -215,7 +215,7 @@ export function inferCouponRate({ cleanPrice, dirtyPrice, issueDate, maturity, b
 
 // Bireysel yatırımcıda TL devlet tahvili kuponunda stopaj, Cumhurbaşkanı kararıyla bu güne kadar %0.
 // Karar uzatılırsa bu tarih ilerletilir; uzatılmazsa sonraki kuponlara Ayarlar'daki oran uygulanır.
-export const BOND_TAX_DECISION_UNTIL = '2026-12-31';
+export const BOND_TAX_DECISION_UNTIL = '2027-12-31';
 
 /** TL tahvil kuponundan o gün kesilecek stopaj (%). Eurobond kuponunda stopaj kesilmez (beyan edilir). */
 export function couponTaxPct(bond, date) {

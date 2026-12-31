@@ -118,7 +118,7 @@ python scripts/update.py --skip-fetch                  # veri çekmeden dist/ ü
 - **"Tüm Verileri Sil" Midas kayıtlarını da siler.** Midas işlemleri ve hesap fotoğrafı ayrı anahtarlardadır; `resetEpoch` sayesinde öbür
   cihazlar da kendi kopyalarını siler, yoksa eski veriyi hesaba geri yazarlar.
 - Onay pencerelerinde Vazgeç, ✕, Esc ve dışına basmak aynıdır ve hiçbir şey yapmaz (`util.js` → `choiceDialog`).
-- **Elle güncellenen sabitler:** `BOND_TAX_DECISION_UNTIL` (2026-12-31), `TAX_LIMITS` (her yıl), `holidays.js` (dini bayramlar),
+- **Elle güncellenen sabitler:** `BOND_TAX_DECISION_UNTIL` (2027-12-31), `TAX_LIMITS` (her yıl), `holidays.js` (dini bayramlar),
   günlük değişimi olmayan fonlar (`NO_DAILY_CHANGE`, `daily_push.py` ve `market-metrics.js`).
 
 ## Kopya mantık: birini değiştirince öbürünü de değiştir
