@@ -28,13 +28,14 @@ function transactionFxToTRY(code, tx, fallbackCurrency, index, referenceUnitTRY,
   return currencyFxToTRY(code, currency, index);
 }
 
-function previousMarketUnitTRY(code, date, currencyHint = '') {
+/** Önceki kapanış (TL). Borsanın bugünkü kotasyonla verdiği önceki kapanış (quotedClose) varsa yayımlanan seriden önce gelir. */
+function previousMarketUnitTRY(code, date, currencyHint = '', quotedClose = null) {
   const hist = cachedHistory(code);
-  if (!hist || !DB.calendar.length) return null;
+  if ((!hist && !(quotedClose > 0)) || !DB.calendar.length) return null;
   let index = indexForDate(date);
   if (index >= 0 && DB.calendar[index] === date) index -= 1;
   while (index >= 0) {
-    const price = exactPriceAtIndex(hist, index);
+    const price = quotedClose > 0 ? quotedClose : exactPriceAtIndex(hist, index);
     if (Number.isFinite(price) && price > 0) {
       const currency = currencyHint || DB.byCode.get(code)?.currency || 'TRY';
       const fx = currencyFxToTRY(code, currency, index);
@@ -620,7 +621,7 @@ export function midasStockAccountValue(measuredStockRows) {
 }
 
 /** Compute the daily mark-to-market using market prices and same-day fills. */
-export function applyDailyMarketTransactions(positions, transactions, date, { positionsComplete = false, openingRows = null, windowStart = null } = {}) {
+export function applyDailyMarketTransactions(positions, transactions, date, { positionsComplete = false, openingRows = null, windowStart = null, soldCodes = null } = {}) {
   // Hafta sonu/tatilde verilen fon emirleri bir sonraki işlem gününün fiyatından gerçekleşir:
   // önceki işlem gününden sonraki (bugünden önceki) işlemler de bugünün işlemi sayılır.
   // Kripto 7/24 işlem gördüğü için kriptoda yalnızca bugünün işlemleri sayılır.
@@ -640,6 +641,13 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
       return groups;
     }, new Map()));
   const missingCodes = [];
+  // Gün başında olup listeden çıkan ya da adedi azalan ama satışı kayıtlı olmayan varlıklar (Midas okundu, emirler henüz
+  // aktarılmadı): kazançları hesaplanamaz, sessizce düşmesin diye bildirilir. soldCodes: gün başından beri satışı kayıtlı kodlar.
+  const unitsNow = new Map((positions || []).map((row) => [row.code, Number(row.units) || 0]));
+  const unrecordedSales = positionsComplete && openingRows && soldCodes ? Object.entries(openingRows)
+    .filter(([code, open]) => open?.units > 0 && (unitsNow.get(code) || 0) < open.units * (1 - 1e-6)
+      && !soldCodes.has(code) && !byCode.has(code) && !NO_DAILY_CHANGE_CODES.has(code)).map(([code]) => code) : [];
+  missingCodes.push(...unrecordedSales.map((code) => `${code} (satışı henüz aktarılmadı)`));
   // Varlığın kendi para birimiyle önceki kapanış ve önceki/bugünkü kur (site hesabından): dolar
   // varlığın günlük K/Z'si ve yüzdesi dolar fiyat farkıyla ölçülür; TL tutarı kur değişimini de içerir.
   const nativeRefs = (row) => {
@@ -769,7 +777,10 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
       const meta = DB.byCode.get(code) || {};
       if (NO_DAILY_CHANGE_CODES.has(code)) continue;
       const currency = meta.currency || fills.find((tx) => tx.currency)?.currency || 'TRY';
-      const previousUnitTRY = previousMarketUnitTRY(code, date, currency);
+      // Yayımlanan kapanış, kapanış müzayedesinden önceki fiyat olabilir; eldeyken de kotasyonun önceki kapanışı kullanılıyordu.
+      const quote = getMidasAccountSnapshot()?.liveQuotes?.[code];
+      const quotedClose = quote?.date === date && quote.isRegularSessionBar !== false ? Number(quote.previousClose) : null;
+      const previousUnitTRY = previousMarketUnitTRY(code, date, currency, quotedClose);
       const bought = fills.filter((tx) => tx.type === 'AL').reduce((sum, tx) => sum + Number(tx.units || 0), 0);
       const sold = fills.filter((tx) => tx.type === 'SAT').reduce((sum, tx) => sum + Number(tx.units || 0), 0);
       const openingUnits = sold - bought;
@@ -814,5 +825,6 @@ export function applyDailyMarketTransactions(positions, transactions, date, { po
     base: valuedRows.reduce((sum, row) => sum + (Number.isFinite(row.marketValuePrevTRY) ? row.marketValuePrevTRY : 0), 0),
     valuedCount: valuedRows.length,
     missingCodes,
+    unrecordedSales,
   };
 }

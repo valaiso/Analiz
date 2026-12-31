@@ -231,7 +231,10 @@ export function createMidasSnapshot(store) {
   function dropStaleQuotes() {
     let staleQuotes = 0;
     if (midasSnapshot?.liveQuotes) {
-      const held = new Set([...(midasSnapshot.positions || []), ...(midasSnapshot.cryptoPositions || [])]
+      // Son günlerde satılanın kotasyonu kalır: satış gününün kazancı onun önceki kapanışıyla hesaplanır.
+      const since = new Date(Date.now() - 4 * 86400000).toISOString().slice(0, 10);
+      const sold = (store.state.midasTxCloud || []).filter((tx) => String(tx?.date || '') >= since);
+      const held = new Set([...(midasSnapshot.positions || []), ...(midasSnapshot.cryptoPositions || []), ...sold]
         .map((row) => row?.code).filter(Boolean));
       const quotes = Object.fromEntries(Object.entries(midasSnapshot.liveQuotes).filter(([code]) => held.has(code)));
       staleQuotes = Object.keys(midasSnapshot.liveQuotes).length - Object.keys(quotes).length;

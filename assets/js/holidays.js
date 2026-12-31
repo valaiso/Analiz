@@ -30,3 +30,14 @@ export function isTurkishMarketClosed(date) {
   const day = new Date(`${date}T12:00:00Z`).getUTCDay();
   return day === 0 || day === 6 || Boolean(holidayName(date));
 }
+
+/** Verilen günden önceki son işlem günü ('YYYY-MM-DD'). */
+export function previousTradingDay(date) {
+  const day = new Date(`${date}T12:00:00Z`);
+  for (let i = 0; i < 10; i += 1) {
+    day.setUTCDate(day.getUTCDate() - 1);
+    const iso = day.toISOString().slice(0, 10);
+    if (!isTurkishMarketClosed(iso)) return iso;
+  }
+  return null;
+}

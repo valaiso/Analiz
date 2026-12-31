@@ -4,13 +4,13 @@ import { h, tl, tlSigned, pct, pctSigned, units as fmtUnits, money, cls, isNum, 
 import { DB, cachedHistory, exactPriceAtIndex, tradePriceFits } from '../data.js';
 import { cashflowCalendar, realReturn } from '../insights.js';
 import { runDataChecks } from '../verify.js';
-import { isTurkishMarketClosed } from '../holidays.js';
+import { previousTradingDay } from '../holidays.js';
 import {
   transactions, daysSinceBackup, getMidasAccountSnapshot, valueHistory,
   recordPortfolioValue, settleRecordedValues, recordMonthlySnapshot, setPushTotals, cashflows,
   midasBaselineState, pendingCashflow, trackingStart, trackingBaseline, alignTrackingStartValue, setTrackingBaselineCash,
   recordDayPositions, dayOpeningRows, excludeFrozenFromRecords, sinceStartLedger, syncSinceStartLedger,
-  dividends, bonds, settings, setSetting, tradeRecords,
+  dividends, bonds, settings, setSetting, tradeRecords, accountTrades,
 } from '../store.js';
 import { rebuildScanGaps } from '../scan-rebuild.js';
 import {
@@ -139,16 +139,8 @@ export function renderPanel(ctx) {
   const dailyPositionCoverageComplete = (stockPositionsCaptured || !expectsStockSnapshot)
     && (cryptoPositionsCaptured || !expectsCryptoSnapshot);
   // Gün başı adetleri: bugün adedi artan varlığın yeni adetleri alış maliyetiyle sayılır.
-  const previousTradingDay = (() => {
-    const day = new Date(`${todayInIstanbul()}T12:00:00Z`);
-    for (let i = 0; i < 10; i += 1) {
-      day.setUTCDate(day.getUTCDate() - 1);
-      const iso = day.toISOString().slice(0, 10);
-      if (!isTurkishMarketClosed(iso)) return iso;
-    }
-    return null;
-  })();
-  const openingRows = stockPositionsCaptured ? dayOpeningRows(todayInIstanbul(), previousTradingDay) : null;
+  const lastTradingDay = previousTradingDay(todayInIstanbul());
+  const openingRows = stockPositionsCaptured ? dayOpeningRows(todayInIstanbul(), lastTradingDay) : null;
   if (stockPositionsCaptured && !wrongPositionList) {
     const dayRows = {};
     for (const row of snapshotPositions) {
@@ -161,12 +153,17 @@ export function renderPanel(ctx) {
     recordDayPositions(todayInIstanbul(), dayRows, midasSnapshot.stockCapturedAt || null);
   }
   // Bugünün işlemleri + hafta sonu/tatilde verilip bugün gerçekleşen fon emirleri.
-  const recentMidasTransactions = accountTransactions.filter((tx) => tx.source === 'midas'
-    && (previousTradingDay ? String(tx.date || '').slice(0, 10) > previousTradingDay
-      : String(tx.date || '').slice(0, 10) === todayInIstanbul())
+  const trades = accountTrades();
+  const recentMidasTransactions = trades.filter((tx) => (lastTradingDay ? String(tx.date || '').slice(0, 10) > lastTradingDay
+    : String(tx.date || '').slice(0, 10) === todayInIstanbul())
     && String(tx.date || '').slice(0, 10) <= todayInIstanbul());
   const dailyMarket = applyDailyMarketTransactions(snapshotPositions, recentMidasTransactions,
-    todayInIstanbul(), { positionsComplete: dailyPositionCoverageComplete, openingRows, windowStart: previousTradingDay });
+    todayInIstanbul(), { positionsComplete: dailyPositionCoverageComplete, openingRows, windowStart: lastTradingDay,
+      // Gün başı listesi önceki işlem gününün okumasındandır: o gün okumadan sonra satılan da kayıtlı sayılır.
+      soldCodes: lastTradingDay && !wrongPositionList ? new Set(trades.filter((tx) => tx.type === 'SAT'
+        && String(tx.date || '').slice(0, 10) >= lastTradingDay).map((tx) => String(tx.code || '').toUpperCase())) : null });
+  const dailyNote = dailyMarket.unrecordedSales.length
+    ? `${dailyMarket.unrecordedSales.join(', ')} satışı henüz aktarılmadı; bugünkü kazancı bu rakama dahil değil` : '';
   const dailyPositions = dailyMarket.rows;
   // Do not infer an open holding from Midas order history.
   const displayPositions = positionsVerified ? dailyPositions
@@ -393,7 +390,7 @@ export function renderPanel(ctx) {
     totals, real, hasMidasTotal, hasMidasImportState, midasTotalPartial, midasSnapshotComplete,
     midasPortfolioTotal, stockMidasTotal, stockAccount, stockPositionsCaptured, cryptoTotal,
     frozenValue, frozenRows, bondsNow, portfolioTotal, snapshotTime, stopajEstimate, siteDailyChange,
-    siteDailyPct, dailyRows, dailyLastSessionNote, dailyCryptoScope, usdCashDaily, dailyIncompleteHint,
+    siteDailyPct, dailyRows, dailyLastSessionNote, dailyCryptoScope, usdCashDaily, dailyIncompleteHint, dailyNote,
   });
   root.append(heroNode);
   // Atlas düzeninin bandı ve dağılım listesi aynı rakamlardan kurulur (views/atlas.js).
@@ -402,7 +399,7 @@ export function renderPanel(ctx) {
       ...summarizeClasses({
         rows: displayPositions, bondRows: bondPositionRows(todayInIstanbul()), cash: stockPositionsCaptured ? stockAccount.cash : 0,
       }),
-      shownTotal: portfolioTotal, day: dailyAmount, dayPct: siteDailyPct, gain: totalGain.total, gainPct: totalGain.totalPct,
+      shownTotal: portfolioTotal, day: dailyAmount, dayPct: siteDailyPct, dayNote: dailyNote, gain: totalGain.total, gainPct: totalGain.totalPct,
     };
   }
 

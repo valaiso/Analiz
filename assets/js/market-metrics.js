@@ -189,8 +189,19 @@ export function regularSessionOpenNow(timezone, now = Date.now()) {
   return minutes >= 600 && minutes < 1090;
 }
 
-/** Midas'ın açık sembollerini site fiyat geçmişi ve yerel işlem adetleriyle birleştir. */
+/**
+ * Fiyatı önceki kapanışla aynı olan varlık, aynı borsadaki bir başkası bugün hareket ettiyse bugün 0 değişmiştir.
+ * Hiçbiri hareket etmediyse hepsi son seansın değişimini gösterir; ikisi karışırsa dünkü kayıp bugüne de yazılır.
+ */
 function computeSiteMarketMetrics(positions) {
+  const rows = measurePositions(positions);
+  const moved = new Set(rows.map((row) => row.movedMarket).filter(Boolean));
+  return moved.size && rows.some((row) => row.unmovedMarket && moved.has(row.unmovedMarket))
+    ? measurePositions(positions, moved) : rows;
+}
+
+/** Midas'ın açık sembollerini site fiyat geçmişi ve yerel işlem adetleriyle birleştir. */
+function measurePositions(positions, movedMarkets = new Set()) {
   const liveQuotes = getMidasAccountSnapshot()?.liveQuotes || {};
   return (positions || []).map((position) => {
     // Midas canlı pozisyonlarında adet yalnızca Midas tablosundan gelmeli.
@@ -399,7 +410,7 @@ function computeSiteMarketMetrics(positions) {
     // Midas'ın bugünkü fiyatı son kapanışla aynıysa bugün hareket olmamıştır.
     const noMoveToday = hasPreviousPrice && !useIntradayChange && !historyPriceIsToday
       && snapshotPriceIsToday && Math.abs(price - dailyReferencePrice) <= 1e-9 * Math.max(1, price);
-    const useToday = hasPreviousPrice && !noMoveToday;
+    const useToday = hasPreviousPrice && (!noMoveToday || (exchangeTraded && movedMarkets.has(marketTimezone)));
     const useLastSession = !noDailyChange && hasSitePrice && !useToday
       && !(exchangeTraded && marketSessionOpenNow)
       && Number.isFinite(lastClose) && lastClose > 0
@@ -467,6 +478,8 @@ function computeSiteMarketMetrics(positions) {
       priceFromMidasBecauseStale: historyStale,
       frozen: FROZEN_FUND_CODES.has(position.code),
       dailyFromLastSession: useLastSession ? lastSessionDate || true : null,
+      movedMarket: exchangeTraded && hasPreviousPrice && !noMoveToday ? marketTimezone : null,
+      unmovedMarket: exchangeTraded && noMoveToday ? marketTimezone : null,
     };
   });
 }

@@ -132,6 +132,52 @@ class PortfolioChange(unittest.TestCase):
         self.assertEqual(self.change("2030-08-01"), (now, 0.0))
 
 
+class TradedToday(unittest.TestCase):
+    """Bugün satılanın kazancı bildirimde de sayılır (sitedeki applyDailyMarketTransactions ile aynı)."""
+    quotes = {"USDTRY=X": (40.0, 39.0), "HISSE.IS": (101.0, 100.0), "ETF": (52.0, 50.0)}
+
+    def trade(self, code, kind, units, price, date="2030-08-02", currency="TRY", fee=0):
+        return {"code": code, "type": kind, "units": units, "price": price, "date": date, "currency": currency, "fee": fee}
+
+    def run_trades(self, trades, positions=(), funds=None, today="2030-08-02"):
+        with mock.patch.object(daily_push, "yahoo_quote", self.quotes.get):
+            return daily_push.traded_today({"midasTxCloud": trades}, {"positions": list(positions)}, funds or {}, today)
+
+    def test_sold_stock_keeps_its_gain(self):
+        gain, base, missing = self.run_trades([self.trade("HISSE", "SAT", 30, 106, fee=5)])
+        self.assertAlmostEqual(gain, 30 * 6 - 5)
+        self.assertAlmostEqual(base, 3000)
+        self.assertEqual(missing, [])
+
+    def test_bought_today_counts_from_the_purchase_price(self):
+        # Eldeki 10 adet önceki kapanıştan (100) sayılmıştı; 104'ten alındığı için 40 fazla görünüyordu.
+        gain, base, _ = self.run_trades([self.trade("HISSE", "AL", 10, 104)],
+                                        [{"code": "HISSE", "units": 10, "currency": "TRY"}])
+        self.assertAlmostEqual(gain, -40)
+        self.assertAlmostEqual(base, -1000)
+
+    def test_dollar_sale_includes_the_exchange_rate(self):
+        gain, base, _ = self.run_trades([self.trade("ETF", "SAT", 2, 51, currency="USD")])
+        self.assertAlmostEqual(gain, 2 * (51 * 40 - 50 * 39))
+        self.assertAlmostEqual(base, 2 * 50 * 39)
+
+    def test_fund_sale_uses_the_previous_fund_price(self):
+        funds = {"FON": {"kind": "YAT", "price": 10.1, "chg": 1.0, "date": "2030-08-02"}}
+        gain, _, _ = self.run_trades([self.trade("FON", "SAT", 100, 10.1)], funds=funds)
+        self.assertAlmostEqual(gain, 100 * 0.1)
+
+    def test_window_and_unknown_prices(self):
+        old = self.trade("HISSE", "SAT", 30, 106, date="2030-08-01")
+        self.assertEqual(self.run_trades([old]), (0.0, 0.0, []))
+        # Pazartesi: hafta sonu verilen emir de bugünün sayılır, cumanınki sayılmaz.
+        weekend = [self.trade("HISSE", "SAT", 10, 106, date="2030-08-03"), self.trade("HISSE", "SAT", 10, 106)]
+        self.assertAlmostEqual(self.run_trades(weekend, today="2030-08-05")[0], 60)
+        self.assertEqual(self.run_trades([self.trade("YOK", "SAT", 1, 5)]), (0.0, 0.0, ["YOK"]))
+        # Tasfiyedeki fon ve kripto hesaba katılmaz.
+        self.assertEqual(self.run_trades([self.trade("THF", "SAT", 1, 5), self.trade("BTC", "SAT", 1, 5, currency="USD")]),
+                         (0.0, 0.0, []))
+
+
 class Main(unittest.TestCase):
     """main() uçtan uca: ağ, bildirim ve veritabanı yerine geçenlerle."""
     scan = "2030-08-01T09:00:00.000Z"
@@ -179,6 +225,16 @@ class Main(unittest.TestCase):
         sent, saved, _ = self.run_main("2030-08-02", state)
         self.assertEqual(saved, [("2030-08-02", 50000.0)])
         self.assertIn("50.000", sent[0])
+
+    def test_notification_counts_the_stock_sold_today(self):
+        # Eldeki 400 × 2 = 800; bugün 107'den satılan 100 adet (önceki kapanış 98) 900 daha kazandırdı.
+        sold = {"code": "HISSE", "type": "SAT", "units": 100, "price": 107.0, "date": "2030-08-02", "currency": "TRY"}
+        state = self.state(midasTxCloud=[sold], pushTotals={"scanKey": f"{self.scan}|50000", "cashTRY": 10700})
+        sent, saved, out = self.run_main("2030-08-02", state)
+        self.assertIn("1.700", sent[0])
+        self.assertIn("3,47", sent[0])  # 1.700 / (500 × 98)
+        self.assertEqual(saved, [("2030-08-02", 50700.0)])
+        self.assertNotIn("1.700", out)
 
     def test_value_is_not_saved_with_the_cash_of_an_old_scan(self):
         old = {"key": "2030-07-01T09:00:00.000Z|50000", "cash": 50000}

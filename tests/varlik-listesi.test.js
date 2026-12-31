@@ -91,5 +91,6 @@ test('Reddedilen liste veri kontrolünde söylenir', () => {
 
 test('Atlas bandı, toplamın neyi içerdiğini (tasfiyede … hariç) eski özet bandından alıp gösterir', () => {
   assert.match(read('assets/js/views/panel-hero.js'), /class: 'hero-sub' \}[\s\S]{0,200}tasfiyede \$\{tl\(frozenValue\)\} hariç/);
-  assert.match(read('assets/js/views/atlas.js'), /querySelector\('\.hero-sub'\)[\s\S]*class: 'at-scope at-amount'/);
+  assert.match(read('assets/js/views/atlas.js'), /querySelector\('\.hero-sub:not\(\.hero-day-note\)'\)[\s\S]*class: 'at-scope at-amount'/);
+  assert.match(read('assets/js/views/atlas.js'), /summary\.dayNote \? h\('p', \{ class: 'at-scope' \}/);
 });

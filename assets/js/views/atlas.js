@@ -139,7 +139,7 @@ function panel(node, ctx) {
   showEye();
 
   // Toplamın neyi içerdiği (Midas toplamı, tasfiyedeki fon hariç, tahvil dahil) eski özet bandından gelir.
-  const scope = hero.querySelector('.hero-sub')?.textContent;
+  const scope = hero.querySelector('.hero-sub:not(.hero-day-note)')?.textContent;
   const [units, cents] = lira(summary.shownTotal).split(',');
   const wealth = h('section', { class: 'at-band at-wealth' },
     h('div', { class: 'at-total' },
@@ -148,6 +148,7 @@ function panel(node, ctx) {
       isNum(summary.day) ? h('div', { class: `at-day${summary.day < 0 ? ' is-down' : ''}` },
         isNum(summary.dayPct) ? h('span', { html: `${icon(summary.day < 0 ? 'down' : 'up', 14)}${pct(Math.abs(summary.dayPct), 2)}` }) : null,
         h('b', { class: 'at-amount' }, tlSigned(summary.day)), 'bugün') : null,
+      summary.dayNote ? h('p', { class: 'at-scope' }, `${summary.dayNote}.`) : null,
       scope ? h('p', { class: 'at-scope at-amount' }, scope) : null),
     h('div', { class: 'at-gain' },
       h('div', {}, 'Toplam kazanç', h('b', { class: 'at-amount' }, tlSigned(summary.gain))),

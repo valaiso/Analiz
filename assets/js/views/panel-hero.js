@@ -24,7 +24,7 @@ export function heroSection({
   totals, real, hasMidasTotal, hasMidasImportState, midasTotalPartial, midasSnapshotComplete,
   midasPortfolioTotal, stockMidasTotal, stockAccount, stockPositionsCaptured, cryptoTotal, frozenValue,
   frozenRows, bondsNow, portfolioTotal, snapshotTime, stopajEstimate, siteDailyChange, siteDailyPct,
-  dailyRows, dailyLastSessionNote, dailyCryptoScope, usdCashDaily, dailyIncompleteHint,
+  dailyRows, dailyLastSessionNote, dailyCryptoScope, usdCashDaily, dailyIncompleteHint, dailyNote = '',
 }) {
   const totalValueText = hasMidasTotal ? tl(midasPortfolioTotal) : hasMidasImportState ? '—' : tl(totals.value);
   const totalValueSub = hasMidasTotal
@@ -185,7 +185,8 @@ export function heroSection({
         ? h('p', { class: 'hero-sub' }, [`Midas toplamı ${totalValueText}`,
           frozenValue > 0.5 ? `tasfiyede ${tl(frozenValue)} hariç` : '', bondsNow > 0 ? `tahvil ${tl(bondsNow)} dahil` : '']
           .filter(Boolean).join(' · '))
-        : !hasMidasTotal ? h('p', {}, totalValueSub) : null),
+        : !hasMidasTotal ? h('p', {}, totalValueSub) : null,
+      dailyNote ? h('p', { class: 'hero-sub hero-day-note' }, `Günlük kazanç: ${dailyNote}.`) : null),
     h('div', { class: 'hero-figures' },
       heroGainBox(),
       heroRealBox(),

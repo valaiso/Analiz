@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import requests
 from pywebpush import WebPushException, webpush
 
+from held_symbols import CRYPTO
 from market_holidays import holiday_name
 
 SITE_URL = "https://valaiso.github.io/Analiz"
@@ -253,6 +254,62 @@ def portfolio_change(cloud: dict, funds: dict, today: str) -> tuple[float, float
     return now_total, prev_total, missing, groups, frozen_total, usd_now
 
 
+def previous_trading_day(day: str) -> str:
+    """Verilen günden önceki son işlem günü (sitedeki previousTradingDay ile aynı)."""
+    date = dt.date.fromisoformat(day)
+    while True:
+        date -= dt.timedelta(days=1)
+        if date.weekday() < 5 and not holiday_name(date.isoformat()):
+            return date.isoformat()
+
+
+def traded_today(state: dict, cloud: dict, funds: dict, today: str) -> tuple[float, float, list[str]]:
+    """Günün alım satımları: (kazanca eklenecek ₺, gün başı değerine eklenecek ₺, fiyatı bulunamayan kodlar).
+
+    portfolio_change yalnızca eldeki adedi önceki kapanışla karşılaştırır: bugün satılanın kazancı eksik, bugün alınanın
+    alıştan önceki hareketi fazla olurdu. Hesap sitedeki applyDailyMarketTransactions ile aynıdır: satış, fiyatı ile önceki
+    kapanışın farkını; alış, önceki kapanış ile fiyatının farkını ekler. Hafta sonu verilen emir de bugünün sayılır.
+    Kripto hariç: 7/24 işlem gördüğü için eldeki adetle kalır.
+    """
+    since = previous_trading_day(today)
+    held = {str(row.get("code", "")).upper(): row for row in cloud.get("positions") or []}
+    crypto = {str(row.get("code", "")).upper() for row in cloud.get("cryptoPositions") or []}
+    trades: dict[str, list[dict]] = {}
+    for trade in state.get("midasTxCloud") or []:
+        code = str((trade or {}).get("code") or "").upper()
+        if not code or not since < str(trade.get("date") or "")[:10] <= today or code in NO_DAILY_CHANGE | crypto:
+            continue
+        if trade.get("currency") == "USD" and code in CRYPTO:
+            continue
+        trades.setdefault(code, []).append(trade)
+    gain = base = 0.0
+    missing: list[str] = []
+    for code, fills in trades.items():
+        meta, row = funds.get(code, {}), held.get(code, {})
+        kind = str(meta.get("kind", "")).upper()
+        currency = (row.get("currency") or next((t["currency"] for t in fills if t.get("currency")), None)
+                    or meta.get("currency") or ("USD" if kind.startswith("US_") else "TRY"))
+        if kind in FUND_KINDS:
+            price = float(meta.get("price") or 0)
+            chg = float(meta.get("chg") or 0) if str(meta.get("date") or "") == today else 0.0
+            previous = price / (1 + chg / 100)
+        else:
+            quote = yahoo_quote(code if currency == "USD" else f"{code}.IS")
+            previous = quote[1] if quote else 0.0
+        bought = sum(float(t.get("units") or 0) for t in fills if t.get("type") != "SAT")
+        sold = sum(float(t.get("units") or 0) for t in fills if t.get("type") == "SAT")
+        if previous <= 0 or float(row.get("units") or 0) - bought + sold < -1e-6:
+            missing.append(code)
+            continue
+        fx_now, fx_prev = (yahoo_quote("USDTRY=X") or (0.0, 0.0)) if currency == "USD" else (1.0, 1.0)
+        for trade in fills:
+            difference = float(trade.get("price") or 0) * fx_now - previous * fx_prev
+            gain += float(trade.get("units") or 0) * (difference if trade.get("type") == "SAT" else -difference)
+            gain -= float(trade.get("fee") or 0) * fx_now
+        base += (sold - bought) * previous * fx_prev
+    return gain, base, missing
+
+
 def today_tr() -> str:
     """Türkiye'de bugünün tarihi (YYYY-AA-GG)."""
     return dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date().isoformat()
@@ -300,13 +357,16 @@ def main() -> int:
                   "siteyi Midas verisinin olduğu bilgisayarda bir kez açın")
             continue
         now_total, prev_total, missing, groups, frozen_total, usd_now = portfolio_change(cloud, funds, today)
-        if prev_total <= 0:
+        user_state = state_by_user.get(user_id) or {}
+        trade_gain, trade_base, trade_missing = traded_today(user_state, cloud, funds, today)
+        opening = prev_total + trade_base  # gün başındaki adetlerin değeri; hepsi bugün alındıysa 0
+        opening = opening if opening > 0.005 else prev_total
+        if opening <= 0:
             continue
         # Günün değeri sunucuda da kaydedilir (site açılmasa bile grafikte gün eksik kalmasın).
         # Sitedeki toplamla aynı olsun diye son Midas taramasındaki nakit/takas eklenir.
         # Tüm pozisyonların fiyatı bulunduysa kaydedilir; eksik fiyatla yanlış değer yazılmaz. Nakit başka bir
         # taramadansa da yazılmaz: arada alım yapıldıysa harcanan para hem nakitte hem varlıkta sayılırdı.
-        user_state = state_by_user.get(user_id) or {}
         cash = cash_now(user_state, cloud, usd_now)
         if not force and not missing:
             if not cash_is_current(user_state, cloud):
@@ -314,15 +374,15 @@ def main() -> int:
                       "taramadan sonra Panel bir kez açılmalı")
             elif save_daily_value(user_id, today, now_total + cash):
                 print(f"{user_id[:8]}: günlük değer kaydedildi ({today})")
-        change = now_total - prev_total
-        pct = change / prev_total * 100
+        change = now_total - prev_total + trade_gain
+        pct = change / opening * 100
         up = change >= 0
         sign = "+" if up else "−"
         # Toplam paneldeki gibi: pozisyonlar (tasfiyedekiler hariç) + nakit (TL + dolar) + bankadaki tahviller.
         bonds_total, fx_missing = bonds_now(user_state, today, {
             "TRY": 1.0, "USD": usd_now, "EUR": lambda: (yahoo_quote("EURTRY=X") or (None,))[0]})
         total = now_total + cash + bonds_total
-        not_found = missing + fx_missing
+        not_found = missing + [code for code in trade_missing if code not in missing] + fx_missing
         payload = {
             "title": f"{'🟢' if up else '🔴'} Portföy bugün {sign}%{fmt_tr(pct)} {'arttı' if up else 'düştü'}",
             "body": f"{sign}₺{fmt_tr(change, 0)} · toplam ₺{fmt_tr(total, 0)}"

@@ -133,6 +133,16 @@ function noteDroppedTrades(previous, next, superseded, intended) {
   else delete state.midasTxDropped;
 }
 
+/**
+ * Midas işlemleri, her cihazda aynı: hesaptaki kopya, henüz yoksa bu cihazdaki kayıtlar. Telefonda cihaz kaydı
+ * olmadığı için bugün satılan varlığın kazancı günlük toplamdan düşüyordu (Aralık 2026).
+ */
+export function accountTrades() {
+  const trades = state.midasTxCloud?.length ? state.midasTxCloud : withoutPhantomFills(midasTx);
+  return trades.filter((tx) => !GENERIC_CRYPTO_CODES.has(String(tx.code || '').toLocaleUpperCase('en-US')))
+    .map((tx) => ({ ...tx, source: 'midas' }));
+}
+
 /** Veri kontrolünün baktığı işlem kayıtları (hesaptaki kopya; telefonda da aynıdır). */
 export const tradeRecords = () => ({
   trades: state.midasTxCloud || [], scanTrades: scanRebuild().trades,

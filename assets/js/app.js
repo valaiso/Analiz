@@ -4,12 +4,12 @@ import { $, h, fmtDate, toast } from './util.js';
 import { loadCore, loadHistories, refreshData, DB, cleanupLocalMarketAssets, ensureFullFunds } from './data.js';
 import { analyze } from './portfolio.js';
 import {
-  transactions,
+  transactions, accountTrades,
   setSetting, subscribe, getState, adoptCloudState, getMidasAccountSnapshot,
   saveMidasLiveQuotes, ensureMidasPositionsSynced, ensureMidasTxSynced, cleanupStoredData, allTransactions, trackingStart, fillValueGaps,
 } from './store.js';
 import { requestMidasLiveQuotes, requestServerLiveQuotes } from './midas-import.js';
-import { holidayName } from './holidays.js';
+import { holidayName, previousTradingDay } from './holidays.js';
 import { createFormGuard } from './form-guard.js';
 import { forgetScreens } from './screen-memory.js';
 import { lastDataChecks } from './verify.js';
@@ -483,7 +483,9 @@ function updateQuoteTimestamp() {
 async function refreshIntradayQuotes() {
   if (intradayQuoteBusy || document.visibilityState === 'hidden') return;
   const snapshot = getMidasAccountSnapshot();
-  const positions = snapshot?.positions || [];
+  // Bugün satılan da istenir: kazancı, satıştan önceki gibi borsanın resmî önceki kapanışıyla hesaplanır.
+  const positions = [...(snapshot?.positions || []),
+    ...accountTrades().filter((tx) => String(tx.date || '').slice(0, 10) === todayInIstanbul())];
   const codes = [...new Set(positions.filter(needsIntradayQuote)
     .map((position) => position.code).filter(Boolean))].slice(0, 40);
   const cryptoCodes = snapshot?.cryptoPositionsSource === 'midas-visible-v1'
@@ -640,8 +642,10 @@ async function render({ preserveScroll = false, runChecks = false, background = 
         ...(snapshot?.positions || []),
         ...(snapshot?.cryptoPositions || []),
       ].map((position) => position.code);
-      const sameDayTradeCodes = transactions()
-        .filter((tx) => tx.source === 'midas' && String(tx.date || '').slice(0, 10) === today)
+      // Bugün satılıp listeden çıkan varlığın önceki kapanışı da gerekir (hafta sonu emirleri dahil).
+      const since = previousTradingDay(today) || today;
+      const sameDayTradeCodes = accountTrades()
+        .filter((tx) => String(tx.date || '').slice(0, 10) > since || String(tx.date || '').slice(0, 10) === today)
         .map((tx) => tx.code);
       const marketCodes = [...new Set([...positions, ...sameDayTradeCodes].filter(Boolean))];
       if (marketCodes.length) await loadHistories(marketCodes);
