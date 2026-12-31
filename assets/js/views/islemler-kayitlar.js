@@ -10,10 +10,11 @@ import {
   parseBondReceipt, bondFromReceipt, bondValueNative, bondMarketValueNative, bondYield, bondCashflows, parsePortfolioTable, withMark, lastBondMark,
 } from '../bonds.js';
 import { tonedSection } from './common.js';
+import { todayInIstanbul } from './panel-sections.js';
 
 /** Temettü geliri: girilen tutar getiri sayılır, ana paraya eklenmez. */
 export function dividendSection(ctx) {
-  const dateInput = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const dateInput = h('input', { type: 'date', value: todayInIstanbul() });
   const codeInput = h('input', { type: 'text', placeholder: 'Örn. SPY', maxlength: 12, style: 'text-transform:uppercase' });
   const amountInput = h('input', { type: 'number', step: 'any', min: '0', placeholder: '0,00' });
   const error = h('div', { class: 'hint', style: 'color:var(--down)' });
@@ -200,7 +201,7 @@ export function bondSection(ctx, kind) {
 
 /** Elle nakit ekleme/çekme: para hareketi olarak kaydedilir, kâr sayılmaz. */
 export function cashSection(ctx) {
-  const dateInput = h('input', { type: 'date', value: new Date().toISOString().slice(0, 10) });
+  const dateInput = h('input', { type: 'date', value: todayInIstanbul() });
   const typeInput = h('select', {}, h('option', { value: 'ekle' }, 'Nakit ekleme (yatırma)'),
     h('option', { value: 'kripto' }, 'Kripto parası aktarımı (yeni para değil)'), h('option', { value: 'cek' }, 'Nakit çekme'));
   const amountInput = h('input', { type: 'number', step: 'any', min: '0', placeholder: '0,00' });

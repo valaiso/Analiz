@@ -89,7 +89,7 @@ export function fundTypeLabel(code) {
  * TEFAS'taki hisse senedi yoğun fonlar %0; portföyünün en az %51'i BIST hissesi
  * olan fonlar 1 yıldan uzun tutulursa %0; diğer fonlar %17,5.
  */
-export function fundStopajRate(code, holdingStartDate = '', today = new Date().toISOString().slice(0, 10)) {
+export function fundStopajRate(code, holdingStartDate = '', today = marketDateInTimezone('Europe/Istanbul')) {
   const meta = DB.byCode.get(String(code || '').toLocaleUpperCase('tr')) || {};
   const name = String(meta.name || '').toLocaleUpperCase('tr');
   // Hafif fon listesinde varlık dağılımı yok; BIST hisse payı `eq` alanında gelir.

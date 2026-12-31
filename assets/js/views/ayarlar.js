@@ -9,6 +9,7 @@ import {
   allTransactions, daysSinceBackup, cashflows, dividends, bonds,
 } from '../store.js';
 import { sectionCard, toneCard } from './common.js';
+import { todayInIstanbul } from './panel-sections.js';
 import { THEMES, currentTheme, applyTheme, isAtlas } from '../theme.js';
 import { lastDataChecks } from '../verify.js';
 import { pushStatus, enablePush, disablePush, testNotification, pushDiagnostics, permissionPath, syncPushSubscription, registeredDeviceCount } from '../push.js';
@@ -50,12 +51,12 @@ function gecerliTarih(iso) {
 }
 
 /** "kod;tarih;tür;adet;fiyat;masraf;stopaj" satırlarını işleme alır. */
-function parseCSV(text) {
+export function parseCSV(text) {
   const rows = [];
   const errors = [];
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const ayrac = ayracBelirle(text);
-  const bugun = new Date().toISOString().slice(0, 10);
+  const bugun = todayInIstanbul();
 
   lines.forEach((line, i) => {
     // Başlık satırını atla.
@@ -397,7 +398,7 @@ export function renderAyarlar(ctx) {
       h('button', {
         class: 'btn btn-primary', type: 'button',
         onclick: () => {
-          downloadText(`tefas-portfoy-${new Date().toISOString().slice(0, 10)}.json`, exportJSON());
+          downloadText(`tefas-portfoy-${todayInIstanbul()}.json`, exportJSON());
           toast('Yedek indirildi');
         },
       }, '↓ Yedeği İndir'),

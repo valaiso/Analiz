@@ -465,16 +465,16 @@ export function exportJSON() {
   // Yedek alındığı anı sakla ki kullanıcıya "en son ne zaman yedekledin"
   // hatırlatması yapılabilsin.
   const metin = JSON.stringify({ ...state, midasTx, exportedAt: new Date().toISOString() }, null, 2);
-  state.settings.lastBackup = new Date().toISOString().slice(0, 10);
+  state.settings.lastBackup = istanbulDay(new Date().toISOString());
   persist();
   return metin;
 }
 
-/** Son yedekten bu yana geçen gün; hiç yedek alınmadıysa null. */
+/** Son yedekten bu yana geçen gün (İstanbul gününe göre); hiç yedek alınmadıysa null. */
 export function daysSinceBackup() {
   const son = state.settings.lastBackup;
   if (!son) return null;
-  return Math.floor((Date.now() - new Date(`${son}T00:00:00`).getTime()) / 86400000);
+  return Math.round((Date.parse(istanbulDay(new Date().toISOString())) - Date.parse(son)) / 86400000);
 }
 
 /**
